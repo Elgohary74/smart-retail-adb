@@ -1,0 +1,259 @@
+# Smart Retail DB — Student Guide
+
+Welcome! This guide walks through **every part of Smart Retail DB** in plain language so you can understand, modify, and explain the codebase easily during demos and discussions.
+
+For diagrams and the exact file-by-file architecture reference, also see [ARCHITECTURE.md](ARCHITECTURE.md).
+
+---
+
+## 1. The Big Picture
+
+Smart Retail DB is a **zero-dependency database built from scratch in Python**. It does not use SQLite, PostgreSQL, or any external database.
+
+It is organized in **5 clean layers** from bottom (disk) to top (your Python code / CLI):
+
+1. **Disk Backends** (`page_file.py`, `object_store.py`, `encryption.py`) — store fixed 4,096-byte pages on disk.
+2. **Buffer Pool** (`buffer_pool.py`) — keeps recently used pages in RAM so we don't hit disk every time.
+3. **Schemas, Layouts & Tables** (`schema.py`, `layouts.py`, `table.py`) — validate rows and pack them into pages (either row-by-row or column-by-column).
+4. **Indexes** (`indexes/bplus_tree.py`, `indexes/lsm_tree.py`, `indexes/manager.py`) — speed up lookups and range queries without scanning every page.
+5. **Engine, Interfaces & ORM** (`engine.py`, `query.py`, `interfaces.py`, `orm.py`, `cli.py`) — coordinate everything and give users a clean SQL-like or Python ORM API.
+
+---
+
+## 2. Layer 1: Disk Backends (Fixed-Size Pages)
+
+Databases don't read or write individual records from disk one byte at a time. They read and write fixed-size **pages** (here, `PAGE_SIZE = 4096` bytes = 4 KB).
+
+### `src/smartdb/storage/page_file.py`
+- Defines `PAGE_SIZE = 4096`.
+- Defines the `PageBackend` protocol — the 5 things every storage backend must support: `page_size`, `page_count`, `allocate_page()`, `read_page(page_id)`, `write_page(page_id, data)`, and `close()`.
+- Implements `PageFile`, which stores all pages side by side inside a single binary file (e.g., `tables/Products.pages`). Page `0` starts at byte `0`, page `1` starts at byte `4096`, and so on.
+
+### `src/smartdb/storage/object_store.py`
+- Implements `LocalObjectStore`, which follows the exact same `PageBackend` protocol.
+- Instead of one big file, each page is stored as its own file: `page_000000000000.obj`, `page_000000000001.obj`, etc.
+- This is a local simulation showing how the database could swap in a real object store (like S3) later without changing the buffer pool or table code.
+
+### `src/smartdb/storage/encryption.py`
+- Implements `TransformingBackend`, a wrapper around any `PageBackend`.
+- You can pass custom same-length `encrypt` and `decrypt` functions (for example, an XOR transform in tests). By default it leaves bytes unchanged. It provides *hooks* only — it does not implement real cryptography.
+
+---
+
+## 3. Layer 2: Buffer Pool (`src/smartdb/storage/buffer_pool.py`)
+
+Disk I/O is slow; RAM is fast. The `BufferPool` is a fixed-size cache of pages shared across all tables in `SmartRetailDB`.
+
+- **Multi-stream keys:** Every cached page is keyed by `(stream_id, page_id)` so pages from different tables or column files never collide.
+- **Hit vs. Miss:** If a requested page is already in memory (`_frames`), that's a **hit**. Otherwise it's a **miss**, and the pool reads it from disk (`disk_reads += 1`).
+- **Eviction policies:** When the cache is full (`len(_frames) >= capacity`), it picks the oldest unpinned frame to evict:
+  - **`FIFO`** (First In, First Out): evicts whichever page entered the cache earliest.
+  - **`LRU`** (Least Recently Used): moves a page to the back whenever it is accessed, so it evicts whichever page hasn't been used for the longest time.
+- **Dirty write-back:** `write_page()` updates the page in RAM and adds its key to `_dirty`. It waits to write to disk until the page is evicted, `flush()` is called, or the database closes.
+- **Pinning:** `pin_page()` increments a pin counter so a page cannot be evicted while an operation is actively using it; `unpin_page()` releases it.
+- **Stats:** `db.buffer_stats()` calls `pool.snapshot()` to report hits, misses, hit rate, disk reads, disk writes, and evictions.
+
+---
+
+## 4. Layer 3: Schemas, Layouts & Tables
+
+### Schemas (`src/smartdb/storage/schema.py`)
+A `TableSchema` defines the ordered list of `Column` objects for a table.
+- Supported types (`VALID_DTYPES`): `"ANY"`, `"INT"`, `"FLOAT"`, `"STR"`, `"BOOL"`.
+- `nullable=False` prevents `None` (SQL `NULL`) values.
+- `validate_record(record)` checks that:
+  - All required columns are present and no unknown columns were passed (`ValueError`).
+  - No `NOT NULL` column is `None` (`ValueError`).
+  - Each value matches its column type (`TypeError`, except `int` is converted to `float` for `FLOAT`, and `bool` is rejected for `INT`/`FLOAT`).
+
+### Layouts (`src/smartdb/storage/layouts.py`)
+Every table stores its data using one of two layouts:
+
+1. **`RowLayout` (row-oriented)**
+   - Stores complete records together inside JSON pages (`{"layout": "row", "records": [...]}`).
+   - Each page starts with a **4-byte header** containing the payload length (`payload_len`), followed by UTF-8 JSON and zero padding to 4,096 bytes.
+   - Each row has a **locator** `(page_id, slot_id)`.
+   - **Delete:** Replaces the slot with `None` instead of shifting other rows. That way, all other rows keep the exact same `(page_id, slot_id)` locator!
+   - **Update:** Updates the slot in place if it fits. If the updated row is too big for that page, it tombstones the old slot (`None`) and appends the new version to the end (returning the new locator).
+
+2. **`ColumnLayout` (column-oriented)**
+   - Stores **each column in its own separate page stream** (e.g., `tables/Products/price.pages`).
+   - Each column page starts with an **8-byte header**: `(payload_len, item_count)`, followed by a JSON list of values for that column.
+   - **Why it's cool:** When you only ask for `["name", "price"]`, the engine only reads the `name` and `price` files and completely skips all other columns!
+   - Each row has a logical **locator** `(0, row_id)`.
+   - **Delete:** Appends `row_id` to a `_tombstones` stream so deleted rows are skipped during scans.
+   - **Update:** Modifies only the column pages whose values changed (or inserts a new row and tombstones the old one if a value overflows).
+
+Both layouts also support `iter_batches(columns=..., batch_size=...)`, which yields columnar dictionaries (`{"col_a": [...], "col_b": [...]}`) ready for vectorized execution in the next Milestone 3 issue.
+
+### `StorageTable` (`src/smartdb/storage/table.py`)
+`StorageTable` is the clean table facade that wraps:
+- The chosen disk backend (`"page"` or `"objects"`)
+- Optional `TransformingBackend` hooks
+- The shared (or local) `BufferPool`
+- Either `RowLayout` or `ColumnLayout`
+
+It gives higher layers simple methods: `insert`, `get_record`, `update`, `delete`, `iter_records`, `iter_batches`, `scan`, `flush`, and `close`.
+
+---
+
+## 5. Layer 4: Indexing (`src/smartdb/indexes/`)
+
+Without an index, finding `product_id = 42` means reading every page in the table (**table scan**). An index maps a column value (key) to the list of `(page_id, slot_id)` locators where matching rows live.
+
+### B+ Tree (`bplus_tree.py`)
+- Lives **in memory**.
+- Internal nodes route searches using binary search (`bisect_right`).
+- Leaf nodes store sorted keys, lists of locators (so duplicate keys work), and a `next` pointer to the right-hand leaf.
+- That linked list of leaves makes `range_search(low, high)` fast: jump to `low`, then walk `leaf.next` until `key > high`.
+- `remove(key, locator)` drops the locator from the bucket (without rebalancing).
+- Rebuilt from live table rows whenever the database reopens.
+
+### LSM Tree (`lsm_tree.py`)
+- **Write-optimized** and **persisted on disk**.
+- New writes go straight into an in-memory dictionary called the **memtable**.
+- When the memtable reaches `flush_threshold` (default 128 distinct keys) — or when `close()` is called — it sorts the keys and atomically writes a run file (`run_00000000.jsonl`, `run_00000001.jsonl`, ...) using a `.tmp` file + rename.
+- **Deletes (`remove`):** Instead of rewriting old immutable run files, it appends `(key, locator)` to `tombstones.jsonl` and stores it in `_tombstones`. Searches filter out tombstoned entries.
+- **Compaction:** When there are 8 or more run files, `compact()` merges them all (plus the memtable) into one clean `run_00000000.jsonl` and drops all resolved tombstones.
+- Supports both `search(key)` and `range_search(low, high)`.
+
+### Auto-Selection & `IndexManager` (`manager.py`)
+- `choose_index_type(reads, writes)` picks **`"LSM"`** if `writes > max(1, reads) * 2` (write-heavy), and **`"BPLUS"`** otherwise (read-heavy).
+- `IndexManager` stores active `(kind, index)` pairs keyed by `(table, field)`.
+- It provides the query engine with a unified interface:
+  - `has_index(table, field)` — check if an index exists.
+  - `indexed_fields(table)` — list indexed columns on a table.
+  - `kind(table, field)` — `"BPLUS"`, `"LSM"`, or `None`.
+  - `search(table, field, value)` — returns matching locators (or `None` if unindexed).
+  - `range_search(table, field, low, high)` — returns `(key, locator)` pairs in range (or `None` if unindexed).
+
+---
+
+## 6. Layer 5: Engine, Interfaces & ORM
+
+### `SmartRetailDB` (`src/smartdb/engine.py`)
+This is the main coordinator you create to open or create a database directory:
+- Loads `catalog.json` (table schemas, layouts, backends) and `indexes.json` (index definitions).
+- Creates **one shared `BufferPool`** for all tables.
+- Rebuilds every index on startup from live rows (resetting persisted LSM runs first so indexes can never disagree with storage).
+- Keeps indexes up to date on every `insert()`, `update()`, and `delete()`.
+- Runs simple SQL queries through `execute(sql)` (returns `list[dict]`) and `execute_result(sql)` (returns a structured `QueryResult`).
+- Explains whether a query uses a `TABLE SCAN` or an `INDEX LOOKUP` via `explain(sql)`.
+- Gives ORM access via `db.table("Products")`, plus `db.list_tables()` and `db.get_schema("Products")`.
+
+### Query Parser (`src/smartdb/query.py`)
+Currently supports:
+```sql
+SELECT * FROM TableName;
+SELECT * FROM TableName WHERE field = literal;
+```
+It uses a strict regex and `ast.literal_eval()` so unsafe inputs like `WHERE product_id = 1 OR 1=1` are rejected immediately with `ValueError`. (Richer SQL syntax comes in Issue #3!)
+
+### Stable Interfaces & Data Models (`src/smartdb/interfaces.py`)
+This file defines the contracts that connect storage, indexes, the query engine, and the ORM:
+
+- **Protocols** (checked via Python's `@runtime_checkable` `Protocol` — no rigid base classes needed!):
+  - `SchemaProtocol` — satisfied by `TableSchema`
+  - `TableStorageProtocol` — satisfied by `StorageTable`
+  - `IndexProtocol` — satisfied by `BPlusTree` and `LSMTree`
+  - `IndexAccessProtocol` — satisfied by `IndexManager`
+  - `QueryEngineProtocol` — satisfied by `SmartRetailDB`
+- **Data Models:**
+  - `Record(table, values, locator)` — represents a single row with dict-like access (`rec["name"]`, `rec.get("price")`, `"name" in rec`, `rec.to_dict()`).
+  - `QueryResult(columns, rows, table, plan)` — represents query output with `len(res)`, iteration, indexing (`res[0]`), `res.first()`, `res.is_empty()`, `res.to_dicts()`, and the execution `plan` string.
+- **Error Hierarchy:**
+  Every custom error subclasses both `SmartDBError` and a built-in Python error (`KeyError` or `ValueError`), so old code catching `KeyError`/`ValueError` keeps working:
+  - `TableNotFoundError` (`KeyError`)
+  - `TableExistsError` (`ValueError`)
+  - `ColumnNotFoundError` (`KeyError`)
+  - `RecordNotFoundError` (`KeyError`)
+  - `ValidationError` (`ValueError`)
+
+### Lightweight ORM API (`src/smartdb/orm.py`)
+The `Table` class lets you work with a table directly in Python without writing SQL strings:
+
+```python
+from smartdb import SmartRetailDB
+
+with SmartRetailDB("my_retail_db") as db:
+    db.create_table(
+        "Products",
+        [("product_id", "INT", False), ("name", "STR", False), ("price", "FLOAT", True)],
+        layout="row",
+    )
+    products = db.table("Products")
+
+    # Create (dict, keyword args, Record, or insert_many)
+    r1 = products.insert(product_id=1, name="Keyboard", price=29.99)
+    r2 = products.insert({"product_id": 2, "name": "Mouse", "price": 15.0})
+
+    # Read by locator
+    same_r1 = products.get(r1.locator)
+
+    # Create an index (writes still stay in sync automatically!)
+    products.create_index("product_id", "BPLUS")
+
+    # Filter + project columns (returns QueryResult)
+    res = products.find(columns=["name", "price"], product_id=1)
+    print(res.plan)      # INDEX LOOKUP BPLUS ON Products.product_id -> FETCH PAGE/ROW
+    print(res.first())   # {'name': 'Keyboard', 'price': 29.99}
+
+    # Range query (inclusive bounds; None values are skipped)
+    cheap = products.range("price", low=10.0, high=20.0, columns=["name"])
+    print(cheap.to_dicts())  # [{'name': 'Mouse'}]
+
+    # Partial update (merges with existing fields & re-validates schema)
+    updated = products.update(r1, price=34.99)
+
+    # Delete by Record or locator
+    products.delete(r2)
+    print(products.count())  # 1
+```
+
+**Important things to notice in `orm.py`:**
+- Every write (`insert`, `update`, `delete`) goes through `SmartRetailDB`, so indexes and storage pages can never get out of sync.
+- Reads (`find`, `find_records`, `range`) automatically check `db.index_manager.has_index(...)`: if an index exists on a filtered column, they use it and then re-check the full row; otherwise they fall back to a table scan.
+- All inputs (column names, record shapes, locators, `batch_size`, range bounds) are validated up front with clear errors.
+
+---
+
+## 7. CLI, Data Generator & Benchmarks
+
+### Interactive CLI (`src/smartdb/cli.py`)
+Run `smartdb --db ./retail_data` (or `python -m smartdb.cli`). Type `:help` for supported commands, `:explain <SELECT>` to inspect a plan, `:stats` to inspect buffer pool hits/misses, and `:quit` to exit.
+
+### Synthetic Retail Workload (`workloads/generate_retail_data.py`)
+Creates and populates all 5 retail tables (`Products`, `Customers`, `Orders`, `OrderItems`, `Inventory`) with deterministic IDs and consistent order totals. Running it again appends new rows starting from `max(id) + 1` instead of wiping the database.
+
+### Benchmarks (`benchmarks/`)
+- `benchmark_storage.py`: compares `FIFO` vs `LRU` buffer-pool hit rates on identical hot/cold access traces.
+- `benchmark_indexes.py`: compares `BPLUS` vs `LSM` write and point-lookup throughput across repeated runs.
+
+---
+
+## 8. Running the Tests
+
+From the repository root:
+
+```bash
+PYTHONPATH=src python -m unittest discover -s tests -v
+```
+
+| Test file | What it verifies |
+| --- | --- |
+| `tests/test_storage.py` | Page files, object store, transform hooks, shared buffer pool & pinning, schemas, row/column CRUD & projection savings |
+| `tests/test_indexes.py` | B+ Tree splits/duplicates/range/remove, LSM flush/reload/tombstones/compaction/reset, auto-selection heuristic |
+| `tests/test_engine.py` | `SmartRetailDB` persistence, index maintenance on update/delete, index rebuild on open, SQL safety, CLI parsing |
+| `tests/test_orm_and_interfaces.py` | Runtime `Protocol` checks, ORM `Table` CRUD/find/range/batches on both layouts, `QueryResult`, `execute_result()`, error handling |
+| `tests/test_workload.py` | 5-table retail workload generator consistency and incremental appends |
+
+---
+
+## 9. How to Trace a Query End-to-End (Good for Demos!)
+
+1. **User calls** `db.table("Products").find(product_id=1, columns=["name"])`.
+2. **`Table.find`** checks that `"product_id"` and `"name"` exist in `TableSchema` (else raises `ColumnNotFoundError`).
+3. **`Table`** asks `db.index_manager.has_index("Products", "product_id")`.
+4. **If indexed:** calls `index_manager.search(...)` → B+ Tree or LSM returns matching `(page_id, slot_id)` locators → `StorageTable.get_record(locator)` fetches each row through `BufferPool` → re-checks filters → projects `["name"]`.
+5. **If not indexed:** calls `StorageTable.iter_records(columns=["name", "product_id"])` (in `ColumnLayout`, only those two column files are read!) → filters rows → projects `["name"]`.
+6. **Returns** `QueryResult(columns=("name",), rows=[...], table="Products", plan="...")`.

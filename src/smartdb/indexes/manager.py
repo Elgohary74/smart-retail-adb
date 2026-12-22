@@ -46,11 +46,32 @@ class IndexManager:
         if item is not None:
             item[1].remove(value, locator)
 
+    def has_index(self, table: str, field: str) -> bool:
+        return (table, field) in self.indexes
+
+    def indexed_fields(self, table: str) -> list[str]:
+        return [field for (tbl, field) in self.indexes if tbl == table]
+
     def search(self, table: str, field: str, value: Any) -> list[tuple[int, int]] | None:
         item = self.indexes.get((table, field))
         if item is None:
             return None
         return item[1].search(value)
+
+    def range_search(
+        self,
+        table: str,
+        field: str,
+        low: Any | None = None,
+        high: Any | None = None,
+    ) -> list[tuple[Any, tuple[int, int]]] | None:
+        item = self.indexes.get((table, field))
+        if item is None:
+            return None
+        if low is not None and high is not None and low > high:
+            return []
+        results = item[1].range_search(low=low, high=high)
+        return [(key, (int(loc[0]), int(loc[1]))) for key, loc in results]
 
     def kind(self, table: str, field: str) -> str | None:
         item = self.indexes.get((table, field))

@@ -1,6 +1,6 @@
 # Smart Retail DB — Architecture
 
-> **Status:** Milestones 1 and 2 implemented (Storage Engine Foundation & Advanced Indexing).
+> **Status:** Milestones 1 and 2 implemented (Storage Engine Foundation & Advanced Indexing), plus Milestone 3 Issue #2 (Query Engine Interfaces & Lightweight ORM API).
 >
 > **Note:** `docs/architecture.md` (lowercase) is a legacy file and is intentionally ignored. This file (`docs/ARCHITECTURE.md`) is the authoritative architecture reference for the repository.
 
@@ -8,14 +8,15 @@
 
 ## 1. System Overview
 
-Smart Retail DB is an educational, zero-dependency Python DBMS built from scratch around a retail-orders domain (`Products`, `Customers`, `Orders`). It does **not** wrap SQLite, PostgreSQL, MySQL, or any external database engine.
+Smart Retail DB is an educational, zero-dependency Python DBMS built from scratch around a retail domain (`Products`, `Customers`, `Orders`, `OrderItems`, `Inventory`). It does **not** wrap SQLite, PostgreSQL, MySQL, or any external database engine.
 
-At its current stage (M1 + M2), the system is layered into four parts:
+At its current stage (M1 + M2 + M3 Issue #2), the system is layered into five parts:
 
-1. **Entry points & scripts:** Interactive CLI (`smartdb`), Python API (`SmartRetailDB`), benchmark scripts, and a synthetic retail data generator.
-2. **Engine & query layer:** `SmartRetailDB` coordinates catalogs, tables, indexes, query parsing, execution, and plan explanation. `parse_select` implements a strict regex + `ast.literal_eval` parser for `SELECT * FROM table [WHERE field = literal]`.
-3. **Indexing layer:** `IndexManager` manages secondary indexes backed by either an in-memory **B+ Tree** (`BPlusTree`) or a disk-persisted **LSM Tree** (`LSMTree`), and provides the `auto` workload heuristic.
-4. **Storage layer:** `StorageTable` maps table records to fixed 4,096-byte pages encoded in `row` or `column` JSON format, cached in a `BufferPool` (`FIFO`/`LRU`), optionally wrapped in same-length transform hooks (`TransformingBackend`), and persisted via the `PageBackend` protocol (`PageFile` or `LocalObjectStore`).
+1. **Entry points & tooling:** Interactive CLI (`smartdb`), Python API (`import smartdb`), benchmark scripts, and a deterministic 5-table synthetic retail data generator.
+2. **Interfaces & ORM layer (`interfaces.py`, `orm.py`):** Defines stable `@runtime_checkable` `Protocol` contracts (`SchemaProtocol`, `TableStorageProtocol`, `IndexProtocol`, `IndexAccessProtocol`, `QueryEngineProtocol`), structured data models (`Record`, `QueryResult`), backward-compatible error classes, and the lightweight `Table` ORM handle.
+3. **Engine & query layer (`engine.py`, `query.py`):** `SmartRetailDB` owns a **shared `BufferPool`**, catalogs (`catalog.json`, `indexes.json`), `StorageTable` instances, and `IndexManager`. It supports CRUD (`insert`, `update`, `delete`), index maintenance, `execute()`, `execute_result()`, `explain()`, and `table()`/`list_tables()`/`get_schema()`. `parse_select()` parses `SELECT * FROM table [WHERE field = literal]`.
+4. **Indexing layer (`indexes/`):** `IndexManager` manages secondary indexes backed by either an in-memory **B+ Tree** (`BPlusTree`) or a disk-persisted **LSM Tree** (`LSMTree` with durable tombstones and compaction), and exposes `has_index()`, `indexed_fields()`, `search()`, and `range_search()` for query execution.
+5. **Storage layer (`storage/`):** `TableSchema` validates typed/nullable records. `StorageTable` coordinates either `RowLayout` (slotted JSON pages) or `ColumnLayout` (one page stream per column plus a `_tombstones` stream) over a shared multi-stream `BufferPool` (`FIFO`/`LRU` with pinning and dirty write-back), optionally wrapped in `TransformingBackend`, and persisted via `PageBackend` (`PageFile` or `LocalObjectStore`).
 
 ```mermaid
 flowchart TB
@@ -27,6 +28,11 @@ flowchart TB
         BM2["benchmarks/benchmark_indexes.py"]
     end
 
+    subgraph InterfaceLayer["Interfaces & ORM Layer"]
+        IF["interfaces.py (Protocols, Record, QueryResult, Errors)"]
+        ORM["orm.py (Table ORM API)"]
+    end
+
     subgraph EngineLayer["Engine & Query Layer"]
         DB["engine.py (SmartRetailDB)"]
         QP["query.py (parse_select)"]
@@ -35,13 +41,14 @@ flowchart TB
     subgraph IndexLayer["Indexing Layer (src/smartdb/indexes/)"]
         IM["manager.py (IndexManager + choose_index_type)"]
         BP["bplus_tree.py (BPlusTree, in-memory)"]
-        LSM["lsm_tree.py (LSMTree, memtable + JSONL runs)"]
+        LSM["lsm_tree.py (LSMTree, runs + tombstones)"]
     end
 
     subgraph StorageLayer["Storage Layer (src/smartdb/storage/)"]
+        SCH["schema.py (Column, TableSchema)"]
         ST["table.py (StorageTable)"]
-        LY["layouts.py (row / column JSON codec)"]
-        POOL["buffer_pool.py (BufferPool: FIFO / LRU)"]
+        LY["layouts.py (RowLayout / ColumnLayout)"]
+        POOL["buffer_pool.py (shared BufferPool: FIFO / LRU + pins)"]
         ENC["encryption.py (TransformingBackend, optional)"]
         PF["page_file.py (PageFile)"]
         OS["object_store.py (LocalObjectStore)"]
@@ -49,24 +56,32 @@ flowchart TB
 
     subgraph Disk["Filesystem Persistence"]
         CAT["catalog.json & indexes.json"]
-        PAGES["tables/*.pages or *.pages.objects/*.obj"]
-        RUNS["index_data/table/field/run_*.jsonl"]
+        PAGES["tables/*.pages or tables/Table/*.pages (or *.objects/*.obj)"]
+        RUNS["index_data/table/field/run_*.jsonl & tombstones.jsonl"]
     end
 
     CLI --> DB
+    API --> ORM
     API --> DB
     WL --> DB
+    ORM --> DB
+    ORM --> IF
+    ORM --> ST
+    ORM --> IM
+    DB --> IF
     DB --> QP
     DB --> IM
     DB --> ST
+    DB --> SCH
     DB --> CAT
 
     IM --> BP
     IM --> LSM
     LSM --> RUNS
 
+    ST --> SCH
     ST --> LY
-    ST --> POOL
+    LY --> POOL
     POOL --> ENC
     POOL --> PF
     POOL --> OS
@@ -99,42 +114,48 @@ smart-retail-adb/
 │   ├── benchmark_indexes.py          # Repeatable B+ Tree vs LSM write & point-lookup benchmark
 │   └── benchmark_storage.py          # Deterministic FIFO vs LRU buffer-pool benchmark
 ├── docs/
-│   ├── ARCHITECTURE.md               # Authoritative architecture, file map, and Mermaid diagrams (this file)
+│   ├── ARCHITECTURE.md               # Authoritative architecture, interfaces, file map, and Mermaid diagrams
+│   ├── STUDENTS.md                   # Detailed undergraduate guide covering every part of the project
 │   ├── architecture.md               # Legacy M1/M2 notes (ignored — kept untouched)
 │   └── milestone-checklist.md        # M1/M2 completion checklist and submission reminders
 ├── src/
 │   └── smartdb/
-│       ├── __init__.py               # Public package re-exports (`SmartRetailDB`, `PageFile`, etc.)
+│       ├── __init__.py               # Public package re-exports (engine, ORM, models, protocols, errors)
 │       ├── cli.py                    # Interactive REPL (`smartdb`) and CLI argument parsing
-│       ├── engine.py                 # `SmartRetailDB` orchestrator, catalogs, execute, explain
+│       ├── engine.py                 # `SmartRetailDB` orchestrator, shared BufferPool, catalogs, CRUD, SQL
+│       ├── interfaces.py             # Protocols, `Record`, `QueryResult`, type aliases, error hierarchy
+│       ├── orm.py                    # Lightweight ORM `Table` API over `SmartRetailDB`, storage, and indexes
 │       ├── query.py                  # Restricted, safe `SELECT` parser (`SelectQuery`, `parse_select`)
 │       ├── indexes/
 │       │   ├── __init__.py           # Public exports for the indexes subpackage
-│       │   ├── bplus_tree.py         # In-memory B+ Tree with duplicate buckets and leaf links
-│       │   ├── lsm_tree.py           # Memtable + sorted JSONL runs + compaction
-│       │   └── manager.py            # `choose_index_type` heuristic and `IndexManager` facade
+│       │   ├── bplus_tree.py         # In-memory B+ Tree with duplicate buckets, remove, and leaf links
+│       │   ├── lsm_tree.py           # Memtable + sorted JSONL runs + durable tombstones + compaction
+│       │   └── manager.py            # `choose_index_type` heuristic and `IndexManager` query-access facade
 │       └── storage/
 │           ├── __init__.py           # Public exports for the storage subpackage
-│           ├── buffer_pool.py        # FIFO/LRU page cache, dirty write-back, `BufferStats`
+│           ├── buffer_pool.py        # Multi-stream FIFO/LRU page cache with pinning and dirty write-back
 │           ├── encryption.py         # Optional paired same-length page transform wrapper
-│           ├── layouts.py            # 4 KB row- and column-oriented JSON page encoders/decoders
+│           ├── layouts.py            # `RowLayout` (slotted JSON pages) and `ColumnLayout` (per-column streams)
 │           ├── object_store.py       # Local one-file-per-page backend adapter (`LocalObjectStore`)
 │           ├── page_file.py          # `PAGE_SIZE`, `PageBackend` protocol, contiguous `PageFile`
-│           └── table.py              # `StorageTable`: records, `(page_id, row_offset)` locators, scans
+│           ├── schema.py             # `Column`, `TableSchema`, `VALID_DTYPES`, validation, serialization
+│           └── table.py              # `StorageTable`: facade over `BufferPool` and `RowLayout`/`ColumnLayout`
 ├── tests/
-│   ├── test_engine.py                # End-to-end tests for engine, persistence, LSM, objects, parser safety
-│   ├── test_indexes.py               # Unit tests for B+ Tree, LSM Tree, and auto-selection heuristic
-│   └── test_storage.py               # Unit tests for PageFile, BufferPool, layouts, transforms, object store
+│   ├── test_engine.py                # Engine lifecycle, shared pool, typed schemas, update/delete, index rebuild
+│   ├── test_indexes.py               # B+ Tree, LSM Tree (tombstones, compaction, reset), auto-selection tests
+│   ├── test_orm_and_interfaces.py    # Protocol conformance, ORM `Table` CRUD/find/range/batches, validation errors
+│   ├── test_storage.py               # PageFile, BufferPool (multi-stream, pins), schemas, layouts, backends
+│   └── test_workload.py              # Synthetic 5-table retail workload generator & incremental append test
 └── workloads/
-    └── generate_retail_data.py       # Deterministic synthetic dataset generator (Products, Customers, Orders)
+    └── generate_retail_data.py       # Deterministic generator (Products, Customers, Orders, OrderItems, Inventory)
 ```
 
 ### 2.2 Untracked / Ignored Local Directories
 
 You may also see local directories that are **not** part of the active tracked codebase:
 
-- **Gitignored runtime/build outputs:** `.venv/`, `__pycache__/`, `.pytest_cache/`, `*.egg-info/`, `retail_data/`, `retail_benchmark_data/`, `benchmark_results/`, `*.tmp`.
-- **Empty leftover directories from earlier branch refactors:** e.g. `src/smartdb/core/`, `src/smartdb/engine/`, `src/smartdb/query/`, `src/smartdb/indexes/bplus/`, `src/smartdb/indexes/lsm/`, `src/smartdb/storage/backends/`, `src/smartdb/storage/pages/`, `src/smartdb/storage/tables/`, `my_retail_db/`, and `src/.superpowers/`. They contain no tracked source files (at most `__pycache__/`).
+- **Gitignored runtime/build outputs:** `.venv/`, `__pycache__/`, `.pytest_cache/`, `*.egg-info/`, `retail_data/`, `my_retail_db/`, `retail_benchmark_data/`, `benchmark_results/`, `*.tmp`.
+- **Empty leftover directories from earlier branch refactors:** e.g. `src/smartdb/core/`, `src/smartdb/engine/`, `src/smartdb/query/`, `src/smartdb/indexes/bplus/`, `src/smartdb/indexes/lsm/`, `src/smartdb/storage/backends/`, `src/smartdb/storage/pages/`, `src/smartdb/storage/tables/`. They contain no tracked source files (at most `__pycache__/`).
 
 ---
 
@@ -144,10 +165,10 @@ You may also see local directories that are **not** part of the active tracked c
 
 | Path | Role |
 | --- | --- |
-| `.gitignore` | Excludes virtual environments (`.venv/`), Python bytecode/caches (`__pycache__/`, `*.py[cod]`, `.pytest_cache/`), packaging metadata (`*.egg-info/`), generated data/results (`retail_data/`, `retail_benchmark_data/`, `benchmark_results/`), and atomic-write temp files (`*.tmp`). |
-| `AGENTS.md` | Agent workflow rules: check GitHub milestones/issues assigned to `@me`, branch per issue, write a detailed plan, keep code simple and readable, run tests, commit clearly, maintain `docs/ARCHITECTURE.md` and `docs/STUDENTS.md`, ignore `docs/architecture.md`, open a PR without merging, and keep branches. |
+| `.gitignore` | Excludes virtual environments, Python caches, packaging metadata, generated data/results, and atomic-write `.tmp` files. |
+| `AGENTS.md` | Agent workflow rules: check GitHub issues assigned to `@me`, branch per issue, plan first, keep code simple, run tests, commit clearly, maintain `docs/ARCHITECTURE.md` and `docs/STUDENTS.md`, ignore `docs/architecture.md`, open PR without merging, and keep branches. |
 | `MANIFEST.in` | Tells `setuptools` to include `README.md`, `requirements.txt`, `docs/*.md`, `benchmarks/*.py`, and `workloads/*.py` in source distributions. |
-| `README.md` | User-facing summary of M1/M2 features, quick-start instructions, CLI examples, synthetic data generation, and benchmark commands. |
+| `README.md` | User-facing summary, quick-start instructions, CLI examples, synthetic data generation, and benchmark commands. |
 | `pyproject.toml` | Defines the `smart-retail-db` package (`0.1.0`), Python `>=3.10`, zero runtime dependencies, `src/` package layout, and the `smartdb = "smartdb.cli:main"` console script. |
 | `requirements.txt` | Lists the build-time dependency (`setuptools>=68`). |
 
@@ -155,70 +176,182 @@ You may also see local directories that are **not** part of the active tracked c
 
 | Path | Role |
 | --- | --- |
-| `docs/ARCHITECTURE.md` | This document: authoritative detailed architecture, project structure, file/directory descriptions, and Mermaid diagrams. Must be kept updated whenever code or structure changes. |
-| `docs/architecture.md` | Legacy short list of M1/M2 architecture decisions. Intentionally ignored in favor of `docs/ARCHITECTURE.md`. |
-| `docs/milestone-checklist.md` | Checkbox tracker for M1 and M2 deliverables plus pre-submission reminders (run on target machine, record specs/seeds/commands, never invent numbers). |
+| `docs/ARCHITECTURE.md` | This document: authoritative architecture, component interfaces, project structure, file/directory reference, and Mermaid diagrams. |
+| `docs/STUDENTS.md` | Detailed, student-friendly guide explaining every layer of the codebase, how components interact, and how to use the APIs with examples. |
+| `docs/architecture.md` | Legacy short list of M1/M2 notes. Intentionally ignored in favor of `docs/ARCHITECTURE.md`. |
+| `docs/milestone-checklist.md` | Checkbox tracker for M1 and M2 deliverables plus pre-submission reminders. |
 
 ### 3.3 `src/smartdb/` — Core Package
 
 | Path | Role |
 | --- | --- |
-| `src/smartdb/__init__.py` | Convenience re-exports of the main public API: `SmartRetailDB`, `PAGE_SIZE`, `PageFile`, `BufferPool`, `BPlusTree`, `LSMTree`, and `choose_index_type`. |
-| `src/smartdb/cli.py` | Interactive command-line shell (`smartdb`). Parses flags (`--db`, `--buffer-frames`, `--policy`, `--backend`) and handles regex-matched `CREATE TABLE`, `INSERT INTO ... VALUES (...)` (values parsed via `ast.literal_eval`), `CREATE INDEX ... USING AUTO|BPLUS|LSM [READS n WRITES n]`, `SELECT ...`, plus meta-commands `:explain`, `:stats`, `:help`, and `:quit` (`quit`, `exit`, `\q`). |
-| `src/smartdb/engine.py` | Implements `SmartRetailDB` — the single high-level coordinator. Manages table schemas (`catalog.json`) and index definitions (`indexes.json`) using atomic `.tmp` + `replace` writes, opens `StorageTable` instances, routes `insert()` to storage and all existing indexes on that table, builds or reloads indexes, executes queries (index lookup with predicate re-check, or table scan fallback), formats `explain()` plans, exposes `buffer_stats()`, and implements context-manager cleanup (`close()`). |
-| `src/smartdb/query.py` | Implements the `SelectQuery` frozen dataclass and `parse_select(sql)`. Uses a strict anchored regex (`SELECT * FROM <table> [WHERE <field> = <literal>]`) and parses the RHS literal with `ast.literal_eval`, rejecting compound SQL expressions (e.g. `OR 1=1`) and container literals (`list`, `dict`, `tuple`, `set`). |
+| `src/smartdb/__init__.py` | Re-exports `SmartRetailDB`, `Table`, `Record`, `QueryResult`, `Column`, `TableSchema`, storage/index classes, `Locator`/`RecordData`, all 5 protocols, and all `SmartDBError` subclasses. |
+| `src/smartdb/cli.py` | Interactive command-line shell (`smartdb`). Supports `--db`, `--buffer-frames`, `--policy`, `--backend`, regex-parsed `CREATE TABLE` (untyped or typed with `NOT NULL`), `INSERT INTO ... VALUES (...)`, `CREATE INDEX ... USING AUTO\|BPLUS\|LSM [READS n WRITES n]`, `SELECT ...`, and meta-commands `:explain`, `:stats`, `:help`, `:quit`. |
+| `src/smartdb/engine.py` | Implements `SmartRetailDB` — owns one shared `BufferPool`, table schemas (`catalog.json`), index definitions (`indexes.json`), `StorageTable` instances, and `IndexManager`. Supports `create_table()`, `insert()`, `update()`, `delete()`, `create_index()`, `execute()`, `execute_result()`, `explain()`, `table()`, `list_tables()`, `get_schema()`, `buffer_stats()`, and `close()`. Rebuilds indexes from live rows on open to guarantee consistency with storage. Uses specific `SmartDBError` subclasses. |
+| `src/smartdb/interfaces.py` | Defines shared type aliases (`Locator`, `RecordData`), error hierarchy (`SmartDBError`, `TableNotFoundError`, `TableExistsError`, `ColumnNotFoundError`, `RecordNotFoundError`, `ValidationError`), data models (`Record`, `QueryResult`), and five `@runtime_checkable` `Protocol` contracts (`SchemaProtocol`, `TableStorageProtocol`, `IndexProtocol`, `IndexAccessProtocol`, `QueryEngineProtocol`). |
+| `src/smartdb/orm.py` | Implements the lightweight ORM `Table` class wrapping a table in `SmartRetailDB`. Validates fields, columns, locators, record shapes, `batch_size`, and range bounds. Routes writes (`insert`, `insert_many`, partial `update`, `delete`) through `SmartRetailDB` so indexes stay in sync. Routes reads (`get`, `iter_records`, `iter_batches`, `all`, `find_records`, `find`, `find_one`, `range`, `count`) through `StorageTable` and `IndexManager` with projection and plan strings. |
+| `src/smartdb/query.py` | Implements the frozen `SelectQuery` dataclass and `parse_select(sql)` using an anchored regex (`SELECT * FROM <table> [WHERE <field> = <literal>]`) and `ast.literal_eval` to reject SQL injection and container literals. |
 
 ### 3.4 `src/smartdb/storage/` — Storage Engine Subpackage
 
 | Path | Role |
 | --- | --- |
-| `src/smartdb/storage/__init__.py` | Re-exports `PAGE_SIZE`, `PageFile`, `PageBackend`, `BufferPool`, `BufferStats`, `StorageTable`, `LocalObjectStore`, and `TransformingBackend`. |
-| `src/smartdb/storage/page_file.py` | Defines `PAGE_SIZE = 4096`, the `PageBackend` structural `Protocol` (`read_page`, `write_page`, `allocate_page`, `page_count`, `close`), and `PageFile`, which stores fixed-size pages contiguously in a single binary file with bounds/size validation and `flush()` on every write/allocation/close. |
-| `src/smartdb/storage/object_store.py` | Implements `LocalObjectStore`, conforming to `PageBackend`. Stores each fixed-size page as a separate file named `page_{page_id:012d}.obj` inside a directory. Intended as a local adapter demonstrating object-storage abstraction (not a network S3 client). |
-| `src/smartdb/storage/encryption.py` | Implements `TransformingBackend`, a decorator around any `PageBackend` accepting paired, same-length `encrypt` and `decrypt` callables (defaults to identity). Verifies hooks always return exactly `PAGE_SIZE` bytes, and explicitly transforms the zero page on `allocate_page()`. Provides hooks only — **no built-in cryptography**. |
-| `src/smartdb/storage/buffer_pool.py` | Implements `BufferStats` (`hits`, `misses`, `disk_reads`, `disk_writes`, `evictions`, `hit_rate`) and `BufferPool`. Uses an `OrderedDict[int, bytes]` for frame ordering (insertion order for `FIFO`; `move_to_end` on access for `LRU`) and a `_dirty: set[int]` for write-back on eviction, `flush()`, or `close()`. |
-| `src/smartdb/storage/layouts.py` | Implements `encode_records()`, `decode_records()`, and `empty_page()`. Packs records as compact UTF-8 JSON inside a 4,096-byte page prefixed by a 4-byte big-endian payload length (`>I`) and zero-padded to the end. Supports `row` layout (list of dicts) and `column` layout (dict of column lists). Raises `OverflowError` when a payload exceeds 4,092 bytes. |
-| `src/smartdb/storage/table.py` | Implements `StorageTable`. Selects `PageFile` (`backend_kind="page"`) or `LocalObjectStore` (`backend_kind="objects"`), optionally wraps it in `TransformingBackend`, and sits on top of `BufferPool`. Validates record field sets, appends to the last page (allocating a new page on `OverflowError`), returns stable `(page_id, row_offset)` locators, and provides `get_record()`, `iter_records()`, `scan()`, `flush()`, and `close()`. |
+| `src/smartdb/storage/__init__.py` | Re-exports `PAGE_SIZE`, `PageFile`, `PageBackend`, `BufferPool`, `BufferStats`, `Column`, `TableSchema`, `RowLayout`, `ColumnLayout`, `StorageTable`, `LocalObjectStore`, and `TransformingBackend`. |
+| `src/smartdb/storage/page_file.py` | Defines `PAGE_SIZE = 4096`, the `PageBackend` structural `Protocol`, and `PageFile` (single contiguous binary file of fixed-size pages with bounds/size validation and `flush()` on write/allocate/close). |
+| `src/smartdb/storage/object_store.py` | Implements `LocalObjectStore` conforming to `PageBackend`, storing each page as `page_{page_id:012d}.obj` in a directory. Demonstrates object-store abstraction locally (not an S3 client). |
+| `src/smartdb/storage/encryption.py` | Implements `TransformingBackend`, wrapping any `PageBackend` with paired same-length `encrypt`/`decrypt` callables (defaults to identity; explicitly transforms the zero page on `allocate_page()`). Hooks only — **no built-in cryptography**. |
+| `src/smartdb/storage/buffer_pool.py` | Implements `BufferStats` and multi-stream `BufferPool`. Frames are keyed by `(stream_id, page_id)` inside an `OrderedDict` (`FIFO` or `LRU`). Supports `register_backend()`, `unregister_backend()`, `pin_page()`, `unpin_page()`, dirty write-back on eviction, `flush(stream_id=...)`, `close()`, and `snapshot()`. |
+| `src/smartdb/storage/schema.py` | Defines `VALID_DTYPES = {"ANY", "INT", "FLOAT", "STR", "BOOL"}`, frozen `Column(name, dtype, nullable)`, and `TableSchema`. Validates exact field sets, nullability, and types (int-to-float coercion for `FLOAT`, rejecting `bool` for `INT`/`FLOAT`), and supports `to_dict()` / `from_spec()` / `from_dict()`. |
+| `src/smartdb/storage/layouts.py` | Implements `encode_records()`/`decode_records()`/`empty_page()` helpers plus `RowLayout` (slotted JSON pages where deletes write `None` tombstones to keep `(page_id, slot_id)` stable; overflow on update tombstones old slot and appends) and `ColumnLayout` (one page stream per column with 8-byte `(payload_len, item_count)` header plus `_tombstones` stream, `(0, row_id)` locators, projection-only I/O, and batched iteration). |
+| `src/smartdb/storage/table.py` | Implements `StorageTable`, owning/sharing a `BufferPool`, opening `PageFile` (`backend_kind="page"`) or `LocalObjectStore` (`backend_kind="objects"`) with optional `TransformingBackend`, registering stream(s) for `RowLayout` or `ColumnLayout`, and exposing `insert`, `get_record`, `update`, `delete`, `iter_records`, `iter_batches`, `scan`, `flush`, and `close`. |
 
 ### 3.5 `src/smartdb/indexes/` — Indexing Subpackage
 
 | Path | Role |
 | --- | --- |
 | `src/smartdb/indexes/__init__.py` | Re-exports `BPlusTree`, `LSMTree`, `IndexManager`, and `choose_index_type`. |
-| `src/smartdb/indexes/bplus_tree.py` | Implements an in-memory educational `BPlusTree` (`order=16` by default, minimum 3). Internal nodes route via `bisect_right`; leaf nodes store sorted keys, duplicate-key locator lists (`values: list[list[Any]]`), and a `next` sibling pointer for `range_search(low, high)`. Rebuilt from table storage whenever `SmartRetailDB` reopens. |
-| `src/smartdb/indexes/lsm_tree.py` | Implements `LSMTree`, persisting sorted JSON Lines run files (`run_{run_id:08d}.jsonl`). Writes go to an in-memory `memtable` dict; reaching `flush_threshold` (default 128 distinct keys) atomically writes a sorted run via `.tmp` + `replace`. Keys must be JSON scalars (`None`, `bool`, `int`, `float`, `str`), wrapped as `{"type": ..., "value": ...}`. Locator lists are converted back to tuples on load. `search()` and `range_search()` query both `memtable` and all runs. Automatically compacts into a single `run_00000000.jsonl` once `len(runs) >= 8`. `close()` flushes the remaining `memtable`. |
-| `src/smartdb/indexes/manager.py` | Defines `choose_index_type(reads, writes)` (`"LSM"` when `writes > max(1, reads) * 2`, else `"BPLUS"`) and `IndexManager`, which holds active `(kind, index)` pairs keyed by `(table, field)`, normalizes aliases (`B+TREE`, `BPLUS`, `BPTREE`, `LSM`, `auto`), routes `add()`, `search()`, and `kind()`, and closes all indexes on shutdown. |
+| `src/smartdb/indexes/bplus_tree.py` | In-memory educational `BPlusTree` (`order=16` by default, min 3). Leaf nodes hold sorted keys, duplicate locator buckets, and `next` sibling pointers. Supports `insert()`, `search()`, `remove()` (no rebalancing), and `range_search(low, high)`. Rebuilt from storage on DB open. |
+| `src/smartdb/indexes/lsm_tree.py` | Disk-persisted `LSMTree` with in-memory `memtable`, sorted JSONL runs (`run_XXXXXXXX.jsonl`, flushing at `flush_threshold=128`), durable tombstone log (`tombstones.jsonl`), `reset()`, `search()`, `range_search()`, and automatic compaction into `run_00000000.jsonl` once `len(runs) >= 8` (dropping tombstoned entries). |
+| `src/smartdb/indexes/manager.py` | Defines `choose_index_type(reads, writes)` (`"LSM"` when `writes > max(1, reads) * 2`, else `"BPLUS"`) and `IndexManager` (`create`, `add`, `remove`, `has_index`, `indexed_fields`, `search`, `range_search`, `kind`, `close`). Satisfies `IndexAccessProtocol`. |
 
 ### 3.6 `tests/` — Automated Test Suite
 
-Uses Python's standard `unittest` framework (run with `python -m unittest discover -s tests -v`).
+Uses Python's standard `unittest` framework (run with `PYTHONPATH=src python -m unittest discover -s tests -v`).
 
 | Path | Role |
 | --- | --- |
-| `tests/test_storage.py` | Tests `PageFile` allocation/write/reopen and bounds/size errors, `BufferPool` hits/misses/evictions, `row` and `column` layout round-trips, `TransformingBackend` with an XOR test hook, and `LocalObjectStore` round-trip. |
-| `tests/test_indexes.py` | Tests `BPlusTree` insert/split/duplicate-key/point/range search, `LSMTree` flush and reload persistence, and `choose_index_type` heuristic decisions. |
-| `tests/test_engine.py` | Integration tests for `SmartRetailDB`: full lifecycle (create, insert, table scan explain, `auto` index creation, index lookup explain, reopen), `LSM` index persistence + subsequent insert, `objects` backend persistence across reopen, and rejection of injection-like queries (`OR 1=1`). |
+| `tests/test_storage.py` | Tests `PageFile`, multi-stream `BufferPool` (FIFO/LRU, pinning, unregister), `TableSchema`, `RowLayout` and `ColumnLayout` CRUD & projection I/O savings, `TransformingBackend`, `LocalObjectStore`, and `StorageTable` persistence. |
+| `tests/test_indexes.py` | Tests `BPlusTree` splits/duplicates/range/remove, `LSMTree` flush/reload/tombstones/compaction/reset, and `choose_index_type`. |
+| `tests/test_engine.py` | Tests `SmartRetailDB` full lifecycle, LSM persistence, `objects` backend, query parser safety, shared buffer pool, typed schema enforcement, `update`/`delete` index maintenance, index rebuild on open, and CLI typed field parsing. |
+| `tests/test_orm_and_interfaces.py` | Tests runtime `Protocol` conformance, ORM `Table` CRUD and persistence on `row` and `column` layouts, `find`/`range` across table scans/`BPLUS`/`LSM` indexes, `QueryResult` helpers, `execute_result()`, `iter_records`/`iter_batches`, and input validation/error hierarchy. |
+| `tests/test_workload.py` | Tests deterministic generation of all 5 retail tables (`Products`, `Customers`, `Orders`, `OrderItems`, `Inventory`), total consistency, and incremental appends. |
 
 ### 3.7 `benchmarks/` and `workloads/` — Evaluation & Data Generation
 
 | Path | Role |
 | --- | --- |
-| `benchmarks/benchmark_storage.py` | Builds a deterministic page-access trace (80% hot set, 20% random cold pages) with a configurable `--seed`, `--pages`, `--accesses`, and `--capacity`, runs both `FIFO` and `LRU` on identical traces, and writes elapsed time plus `BufferPool.snapshot()` metrics to CSV (`benchmark_results/m1_buffer_pool.csv` by default). |
-| `benchmarks/benchmark_indexes.py` | Shuffles integer keys with `--seed`, measures write and point-lookup throughput for `BPLUS` and `LSM` (calling `index.close()` on LSM after writes to include flush time), verifies every lookup result, repeats `--repeats` times (default 3), appends median summary rows, and writes CSV (`benchmark_results/m2_indexes.csv` by default). |
-| `workloads/generate_retail_data.py` | Deterministically generates synthetic `Products`, `Customers`, and `Orders` rows using `SmartRetailDB` (default `page` backend, optional `--backend objects`). Checks matching schemas if tables already exist and continues IDs from `max(id) + 1` (appends rather than wiping). |
+| `benchmarks/benchmark_storage.py` | Builds a deterministic hot/cold page trace (`--seed`, `--pages`, `--accesses`, `--capacity`), compares `FIFO` vs `LRU`, and writes metrics to CSV (`benchmark_results/m1_buffer_pool.csv`). |
+| `benchmarks/benchmark_indexes.py` | Measures write and point-lookup throughput for `BPLUS` vs `LSM` across `--repeats` runs, verifies lookups, appends median summaries, and writes CSV (`benchmark_results/m2_indexes.csv`). |
+| `workloads/generate_retail_data.py` | Deterministically populates `Products`, `Customers`, `Orders`, `OrderItems`, and `Inventory` via `SmartRetailDB` (supports `--backend page\|objects`, `--layout row\|column`, and incremental appends). |
 
 ---
 
-## 4. Detailed Subsystem Architecture
+## 4. Component Interfaces & Assumptions
 
-### 4.1 Storage Backend Class & Composition Diagram
+### 4.1 Interface Contracts (`src/smartdb/interfaces.py`)
 
-All persistence layers satisfy the `PageBackend` protocol, allowing `BufferPool` and `StorageTable` to remain unaware of whether pages live in one binary file, individual object files, or behind transform hooks.
+All contracts are `@runtime_checkable` `typing.Protocol` classes so future query engine modules (parser, vectorized executor, join algorithms, optimizer, `EXPLAIN`) can depend on stable interfaces rather than concrete classes:
+
+```mermaid
+classDiagram
+    class SchemaProtocol {
+        <<Protocol>>
+        +columns tuple
+        +field_names list~str~
+        +validate_record(record) dict
+        +to_dict() list
+    }
+
+    class TableStorageProtocol {
+        <<Protocol>>
+        +schema SchemaProtocol
+        +fields list~str~
+        +layout str
+        +insert(record) Locator
+        +get_record(locator) dict
+        +update(locator, record) Locator
+        +delete(locator) None
+        +iter_records(columns) Iterator
+        +iter_batches(columns, batch_size) Iterator
+        +scan(field, value, columns) list
+    }
+
+    class IndexProtocol {
+        <<Protocol>>
+        +insert(key, value) None
+        +remove(key, value) bool
+        +search(key) list
+        +range_search(low, high) list
+    }
+
+    class IndexAccessProtocol {
+        <<Protocol>>
+        +has_index(table, field) bool
+        +kind(table, field) str
+        +indexed_fields(table) list~str~
+        +search(table, field, value) list~Locator~
+        +range_search(table, field, low, high) list
+    }
+
+    class QueryEngineProtocol {
+        <<Protocol>>
+        +execute(sql) list~dict~
+        +execute_result(sql) QueryResult
+        +explain(sql) str
+    }
+
+    class Record {
+        +table str
+        +values dict
+        +locator Locator
+        +to_dict() dict
+    }
+
+    class QueryResult {
+        +columns tuple~str~
+        +rows list~dict~
+        +table str
+        +plan str
+        +first() dict
+        +is_empty() bool
+        +to_dicts() list~dict~
+    }
+
+    SchemaProtocol <|.. TableSchema
+    TableStorageProtocol <|.. StorageTable
+    IndexProtocol <|.. BPlusTree
+    IndexProtocol <|.. LSMTree
+    IndexAccessProtocol <|.. IndexManager
+    QueryEngineProtocol <|.. SmartRetailDB
+```
+
+### 4.2 Error Hierarchy
+
+Every specific database exception inherits from both `SmartDBError` and the matching Python built-in exception so callers can catch either the domain error or the standard `KeyError`/`ValueError`:
+
+| Exception | Inherits from | When raised |
+| --- | --- | --- |
+| `SmartDBError` | `Exception` | Base class for all Smart Retail DB errors |
+| `TableNotFoundError` | `SmartDBError`, `KeyError` | Table name does not exist in the catalog |
+| `TableExistsError` | `SmartDBError`, `ValueError` | `create_table()` called for an existing table |
+| `ColumnNotFoundError` | `SmartDBError`, `KeyError` | Unknown column in query, filter, projection, update, or index creation |
+| `RecordNotFoundError` | `SmartDBError`, `KeyError` | Locator points outside range or to a deleted record |
+| `ValidationError` | `SmartDBError`, `ValueError` | Invalid identifier, layout, locator shape, record mapping, missing/extra fields, `NOT NULL` violation, invalid `batch_size`, or incomparable range bounds |
+
+*(Note: wrong data types in `Column.validate_value()` continue to raise `TypeError` for backward compatibility with existing tests.)*
+
+### 4.3 Key Design Assumptions
+
+1. **Zero external DBMS:** All reads, writes, scans, and index lookups run through `StorageTable`, `BufferPool`, and `IndexManager`.
+2. **Locators are `(page_id, slot_id)` tuples:**
+   - In `RowLayout`, `page_id` is the data page index and `slot_id` is the slot within that page. Deletes set the slot to `None` so surviving locators remain stable. If an update overflows the page, the old slot is tombstoned and the row is appended at a new locator.
+   - In `ColumnLayout`, locators are `(0, row_id)` and deletions are recorded in the `_tombstones` page stream.
+3. **Write consistency through `SmartRetailDB`:** `Table.insert`, `Table.update`, and `Table.delete` always delegate to `SmartRetailDB` so every secondary index stays synchronized with storage.
+4. **Index rebuild on reopen:** On startup, `SmartRetailDB._load_indexes()` rebuilds all registered indexes (`BPLUS` and `LSM`) from live rows, resetting persisted LSM runs first so stale entries cannot linger after unindexed writes or crashes.
+5. **Range query semantics:** Bounds `low` and `high` are inclusive and optional (open-ended). `None` (SQL `NULL`) field values are excluded from range results. If `low > high`, an empty `QueryResult` is returned immediately.
+6. **Single-process, non-transactional:** Locking, WAL, MVCC, and crash recovery are scheduled for Milestone 4.
+
+---
+
+## 5. Detailed Subsystem Architecture
+
+### 5.1 Storage Backend Class & Composition Diagram
 
 ```mermaid
 classDiagram
     class PageBackend {
         <<Protocol>>
+        +page_size int
         +page_count int
         +allocate_page() int
         +read_page(page_id) bytes
@@ -255,27 +388,35 @@ classDiagram
     }
 
     class BufferPool {
-        +backend PageBackend
         +capacity int
         +policy str
+        -_backends dict
         -_frames OrderedDict
         -_dirty set
+        -_pins dict
         +stats BufferStats
-        +read_page(page_id) bytes
-        +write_page(page_id, data) None
-        +flush() None
+        +register_backend(stream_id, backend) None
+        +read_page(page_id, stream_id) bytes
+        +write_page(page_id, data, stream_id) None
+        +pin_page(page_id, stream_id) bytes
+        +unpin_page(page_id, stream_id) None
+        +flush(stream_id) None
         +snapshot() dict
     }
 
     class StorageTable {
+        +schema TableSchema
         +fields list
         +layout str
         +backend_kind str
         +pool BufferPool
-        +insert(record) tuple
+        +insert(record) Locator
         +get_record(locator) dict
-        +iter_records() Iterator
-        +scan(field, value) list
+        +update(locator, record) Locator
+        +delete(locator) None
+        +iter_records(columns) Iterator
+        +iter_batches(columns, batch_size) Iterator
+        +scan(field, value, columns) list
         +close() None
     }
 
@@ -283,42 +424,35 @@ classDiagram
     PageBackend <|.. LocalObjectStore
     PageBackend <|.. TransformingBackend
     TransformingBackend o--> PageBackend : wraps
-    BufferPool o--> PageBackend : caches
-    StorageTable *--> BufferPool : owns
+    BufferPool o--> PageBackend : caches per stream
+    StorageTable o--> BufferPool : shares or owns
 ```
 
-### 4.2 Fixed-Size Page Format & Row vs Column Layouts
+### 5.2 Fixed-Size Page Formats (`RowLayout` vs `ColumnLayout`)
 
 Every page on disk is **exactly 4,096 bytes** (`PAGE_SIZE`):
 
-```mermaid
-flowchart LR
-    H["Bytes 0..3: uint32 payload_len (big-endian)"] --> P["Bytes 4..(4+payload_len-1): UTF-8 JSON (max 4,092 B)"]
-    P --> Z["Remaining bytes: zero padding (0x00)"]
-```
+- **Row page (`RowLayout`):** `4-byte big-endian payload_len` + UTF-8 JSON `{"layout":"row","records":[{...}, null, {...}]}` + zero padding. Deleted slots become `null` to preserve `(page_id, slot_id)` locators.
+- **Column page (`ColumnLayout`):** `4-byte big-endian payload_len` + `4-byte big-endian item_count` + UTF-8 JSON array `[v0, v1, ...]` + zero padding. Each column lives in its own stream (`<table>.col.<col>`), so reading a subset of columns skips unrequested column files. Deleted row IDs are appended to `<table>._tombstones`.
 
-- **Row layout JSON:** `{"layout":"row","records":[{"product_id":1,"name":"Book"},{"product_id":2,"name":"Pen"}]}`
-- **Column layout JSON:** `{"layout":"column","columns":{"product_id":[1,2],"name":["Book","Pen"]}}`
-- **Empty allocated page:** 4,096 zero bytes (`payload_len == 0` decodes to `[]`).
-- **Locators:** `(page_id, row_offset)` identifies a record's position within its decoded page list. Because deletes/in-place updates do not exist yet, appended locators remain stable.
-
-### 4.3 Buffer Pool Flow (FIFO / LRU & Dirty Write-Back)
+### 5.3 Multi-Stream Buffer Pool (`FIFO` / `LRU` + Pinning)
 
 ```mermaid
 flowchart TD
-    REQ["read_page(page_id)"] --> HIT{"page_id in _frames?"}
+    REQ["read_page(page_id, stream_id)"] --> HIT{"(stream_id, page_id) in _frames?"}
     HIT -- Yes --> INC_H["stats.hits += 1"]
     INC_H --> TOUCH_H{"policy == LRU?"}
-    TOUCH_H -- Yes --> MOVE["move_to_end(page_id)"]
+    TOUCH_H -- Yes --> MOVE["move_to_end(key)"]
     TOUCH_H -- No --> RET["Return cached bytes"]
     MOVE --> RET
 
     HIT -- No --> INC_M["stats.misses += 1, stats.disk_reads += 1"]
     INC_M --> READ["backend.read_page(page_id)"]
     READ --> EVICT{"len(_frames) >= capacity?"}
-    EVICT -- No --> STORE["_frames[page_id] = data"]
-    EVICT -- Yes --> POP["popitem(last=False)"]
-    POP --> DIRTY{"evicted page in _dirty?"}
+    EVICT -- No --> STORE["_frames[key] = data"]
+    EVICT -- Yes --> VIC["Find oldest unpinned frame (pin count == 0)"]
+    VIC --> POP["Pop victim frame"]
+    POP --> DIRTY{"victim in _dirty?"}
     DIRTY -- Yes --> WB["backend.write_page, disk_writes += 1, unmark dirty"]
     DIRTY -- No --> INC_E["stats.evictions += 1"]
     WB --> INC_E
@@ -326,59 +460,66 @@ flowchart TD
     STORE --> RET
 ```
 
-`write_page()` validates `len(data) == 4096`, updates `_frames`, marks `page_id` in `_dirty`, and delays writing to the backend until eviction, `flush()`, or `close()`.
-
-### 4.4 LSM Tree Lifecycle & Compaction
+### 5.4 LSM Tree Lifecycle, Tombstones & Compaction
 
 ```mermaid
 flowchart LR
     W["insert(key, locator)"] --> MT["memtable dict (key -> list of locators)"]
+    REM["remove(key, locator)"] --> TMB["append to tombstones.jsonl & _tombstones set"]
     MT --> FULL{"len(memtable) >= flush_threshold (128)?"}
-    FULL -- Yes --> FL["flush(): sort keys, write .tmp, replace run_XXXXXXXX.jsonl"]
+    FULL -- Yes --> FL["flush(): skip tombstoned, sort keys, write .tmp, replace run_XXXXXXXX.jsonl"]
     CL["close()"] --> FL
     FL --> CHECK{"len(runs) >= 8?"}
-    CHECK -- Yes --> CMP["compact(): merge runs + memtable into run_00000000.jsonl"]
-    CHECK -- No --> READY["Runs ready for binary search"]
+    CHECK -- Yes --> CMP["compact(): merge runs + memtable, drop tombstones, write run_00000000.jsonl"]
+    CHECK -- No --> READY["Runs ready for search / range_search"]
     CMP --> READY
 ```
 
-- **B+ Tree (`BPlusTree`)** lives strictly in memory: `SmartRetailDB` records its metadata in `indexes.json` and rebuilds the tree from table pages on startup.
-- **LSM Tree (`LSMTree`)** persists sorted JSONL runs on disk: on startup, `_load_runs()` reloads every `run_*.jsonl` file into parallel `(keys, values, path)` tuples, avoiding a full table rescan when runs already exist.
-
 ---
 
-## 5. Core Runtime Flows
+## 6. Core Runtime Flows
 
-### 5.1 `INSERT` Sequence
+### 6.1 ORM `Table` Write & Read Sequence
 
 ```mermaid
 sequenceDiagram
-    participant Caller as CLI / Python Caller
+    participant App as Python Caller
+    participant T as orm.Table
     participant DB as SmartRetailDB
     participant ST as StorageTable
-    participant BP as BufferPool
     participant IM as IndexManager
 
-    Caller->>DB: insert(table_name, record)
-    DB->>ST: insert(record)
-    ST->>ST: validate exact field set
-    ST->>BP: read_page(last_page_id)
-    ST->>ST: decode_records + encode_records(layout)
-    alt Fits in last page
-        ST->>BP: write_page(last_page_id, encoded)
-    else OverflowError
-        ST->>BP: allocate_page()
-        ST->>BP: write_page(new_page_id, encoded)
-    end
-    ST-->>DB: locator = (page_id, row_offset)
+    Note over App,IM: Write path (insert / update / delete)
+    App->>T: table.insert(name="Book", price=12.5)
+    T->>T: validate mapping & TableSchema
+    T->>DB: db.insert(table.name, validated)
+    DB->>ST: insert(validated)
+    ST-->>DB: locator = (page_id, slot_id)
     loop For each field in table.fields
-        DB->>IM: add(table_name, field, record[field], locator)
-        Note over IM: Inserts only if an index exists on (table_name, field)
+        DB->>IM: add(table.name, field, value, locator)
     end
-    DB-->>Caller: locator
+    DB-->>T: locator
+    T-->>App: Record(table, values, locator)
+
+    Note over App,IM: Read path (find / range)
+    App->>T: table.find(columns=["name"], product_id=1)
+    T->>T: validate columns & filters
+    T->>IM: has_index(table.name, "product_id")
+    alt Index exists
+        T->>IM: search(table.name, "product_id", 1)
+        IM-->>T: locators
+        loop For each unique locator
+            T->>ST: get_record(locator)
+            T->>T: re-check all filters & project columns
+        end
+    else No index
+        T->>ST: iter_records(columns=read_cols)
+        T->>T: filter rows & project columns
+    end
+    T-->>App: QueryResult(columns, rows, table, plan)
 ```
 
-### 5.2 `SELECT` Execution Sequence
+### 6.2 `SELECT` Execution Sequence (`execute` / `execute_result`)
 
 ```mermaid
 sequenceDiagram
@@ -388,7 +529,7 @@ sequenceDiagram
     participant IM as IndexManager
     participant ST as StorageTable
 
-    Caller->>DB: execute(sql)
+    Caller->>DB: execute_result(sql)
     DB->>QP: parse_select(sql)
     QP-->>DB: SelectQuery(table, field, value)
     alt field is None (no WHERE)
@@ -400,56 +541,43 @@ sequenceDiagram
             DB->>ST: scan(field, value)
             ST-->>DB: matching records
         else Index returns locators
-            loop For each locator
+            loop For each unique locator
                 DB->>ST: get_record(locator)
-                ST-->>DB: record
                 DB->>DB: re-check record.get(field) == value
             end
         end
     end
-    DB-->>Caller: list[dict]
+    DB-->>Caller: QueryResult(columns, rows, table, plan)
 ```
-
-### 5.3 Database Startup & Shutdown Lifecycle
-
-- **Startup (`SmartRetailDB.__init__`):**
-  1. Ensures the database directory exists and creates `IndexManager(<db_dir>/index_data)`.
-  2. `_load_catalog()` reads `catalog.json` into `self.schemas`.
-  3. `_open_tables()` creates a `StorageTable` per schema (honoring each table's persisted `backend_kind` if present).
-  4. `_load_indexes()` reads `indexes.json`, instantiates each index, skips scanning if an `LSM` index already has persisted `runs`, and otherwise scans the table to populate the index (`BPLUS` always rebuilds here; an empty `LSM` index rebuilds too).
-- **Shutdown (`close()` / context manager exit):**
-  1. `index_manager.close()` flushes every `LSMTree` memtable to disk.
-  2. `table.close()` flushes all dirty pages in each table's `BufferPool` and closes its backend.
 
 ---
 
-## 6. On-Disk Database Directory Layout
+## 7. On-Disk Database Directory Layout
 
 ```mermaid
 flowchart TD
-    ROOT["db_dir/"] --> CAT["catalog.json (table schemas, layouts, backend_kind)"]
+    ROOT["db_dir/"] --> CAT["catalog.json (table schemas, column types, layout, backend_kind)"]
     ROOT --> ICAT["indexes.json (table, field, index type)"]
     ROOT --> TBL["tables/"]
     ROOT --> IDX["index_data/"]
 
-    TBL --> PFILE["Table.pages (backend_kind = page)"]
-    TBL --> ODIR["Table.pages.objects/ (backend_kind = objects)"]
-    ODIR --> O1["page_000000000000.obj, page_000000000001.obj, ..."]
+    TBL --> PFILE["RowTable.pages (layout = row, backend = page)"]
+    TBL --> ODIR["RowTable.pages.objects/ (layout = row, backend = objects)"]
+    ODIR --> O1["page_000000000000.obj, ..."]
+    TBL --> CDIR["ColumnTable/ (layout = column)"]
+    CDIR --> COLF["col_a.pages, col_b.pages, _tombstones.pages"]
 
     IDX --> ITBL["Table/"]
     ITBL --> IFLD["field/"]
-    IFLD --> RUN["run_00000000.jsonl, run_00000001.jsonl, ..."]
+    IFLD --> RUN["run_00000000.jsonl, ..., tombstones.jsonl"]
 ```
 
-Both `catalog.json` and `indexes.json`, as well as LSM flush files, are written to a `.tmp` sibling and atomically swapped in via `Path.replace()`.
+Both `catalog.json` and `indexes.json`, as well as LSM run flushes, are written to a `.tmp` sibling and atomically swapped in via `Path.replace()`.
 
 ---
 
-## 7. Current Scope & Planned Boundaries
+## 8. Current Scope & Remaining Milestones
 
-Implemented in **M1/M2** only. The following are intentionally **not** present yet (scheduled across Milestones 3–6):
-
-- Full SQL parser, projections, `ORDER BY`, `GROUP BY`, range predicates in SQL, joins, vectorized execution, cost-based optimizer, and TPC-H benchmarks (M3).
-- `UPDATE` / `DELETE` operations, tombstones, transactions, MVCC, write-ahead logging (WAL), crash recovery, lock manager, and isolation levels (M4).
-- Distributed nodes, sharding, replication/Raft, distributed transactions, and vector search (M5).
-- Built-in cryptography (`TransformingBackend` provides same-length hooks only) and remote S3 networking (`LocalObjectStore` is local filesystem only).
+- **Implemented:** Storage Engine (M1), Indexing (M2), Query Engine Interfaces & ORM API (M3 Issue #2).
+- **Planned next in M3 (Issues #3–#8):** Expanded SQL-like `SELECT` grammar (projection, comparisons, `AND`/`OR`, parameterization), vectorized execution engine, join algorithms (nested-loop, hash, index nested-loop), cost-based optimizer, `EXPLAIN` plan visualization, and TPC-H subset benchmarks.
+- **Planned in M4–M5:** Transactions, MVCC, WAL, crash recovery, locking, isolation levels (M4); distributed nodes, sharding, replication/Raft, distributed transactions, vector search (M5).
