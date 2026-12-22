@@ -1,4 +1,4 @@
-﻿# Smart Retail DB — Student Guide
+# Smart Retail DB — Student Guide
 
 Welcome! This guide walks through **every part of Smart Retail DB** in plain language so you can understand, modify, and explain the codebase easily during demos and discussions.
 

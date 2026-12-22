@@ -1,4 +1,4 @@
-﻿"""Reproducible M1 storage engine benchmarks following the CSAI 302 evaluation protocol.
+"""Reproducible M1 storage engine benchmarks following the CSAI 302 evaluation protocol.
 
 Suites:
   1. buffer_policy       - FIFO vs LRU on a mixed hot/cold page trace.

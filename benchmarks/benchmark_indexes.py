@@ -1,4 +1,4 @@
-﻿"""M2 index benchmarks: B+ Tree vs LSM Tree, and indexed lookup vs full scan.
+"""M2 index benchmarks: B+ Tree vs LSM Tree, and indexed lookup vs full scan.
 
 Scenarios (each: 1 warm-up + N measured repeats, correctness asserted):
   build        - insert all keys (build cost) and report index size

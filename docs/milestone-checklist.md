@@ -1,4 +1,4 @@
-﻿# M1 / M2 / M3 Checklist
+# M1 / M2 / M3 Checklist
 
 ## M1 — Storage Engine Foundation
 - [x] Custom persistent page file

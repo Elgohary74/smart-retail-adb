@@ -1,4 +1,4 @@
-﻿# Smart Retail DB
+# Smart Retail DB
 
 A custom, zero-dependency educational DBMS built in pure Python for **CSAI 302 (Advanced Database Systems)**.
 

@@ -1,4 +1,4 @@
-﻿"""Smoke test: the M2 benchmark runs end to end on a tiny dataset."""
+"""Smoke test: the M2 benchmark runs end to end on a tiny dataset."""
 import subprocess
 import sys
 import tempfile
