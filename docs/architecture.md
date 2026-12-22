@@ -1,4 +1,4 @@
-﻿# Smart Retail DB — Architecture
+# Smart Retail DB — Architecture
 
 > **Status:** Milestones 1, 2, and 3 implemented (Storage Engine Foundation, Advanced Indexing, Query Engine Interfaces, ORM API, SQL-like `SELECT` & Filtering, Vectorized Execution, `INNER JOIN` Algorithms, Cost-Based Optimizer, `EXPLAIN` Visualization, and TPC-H Subset Benchmarks).
 >
@@ -178,7 +178,7 @@ smart-retail-adb/
 
 You may also see local directories that are **not** part of the active tracked codebase:
 
-- **Gitignored runtime/build outputs:** `.venv/`, `__pycache__/`, `.pytest_cache/`, `*.egg-info/`, `retail_data/`, `my_retail_db/`, `retail_benchmark_data/`, `benchmarks/results/`, `*.tmp`.
+- **Gitignored runtime/build outputs:** `.venv/`, `__pycache__/`, `.pytest_cache/`, `*.egg-info/`, `retail_data/`, `my_retail_db/`, `retail_benchmark_data/`, `benchmark_results/`, `*.tmp`.
 - **Empty leftover directories from earlier branch refactors:** e.g. `src/smartdb/core/`, `src/smartdb/engine/`, `src/smartdb/query/`, `src/smartdb/indexes/bplus/`, `src/smartdb/indexes/lsm/`, `src/smartdb/storage/backends/`, `src/smartdb/storage/pages/`, `src/smartdb/storage/tables/`. They contain no tracked source files (at most `__pycache__/`).
 
 ---
