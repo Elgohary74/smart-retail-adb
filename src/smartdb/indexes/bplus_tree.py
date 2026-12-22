@@ -114,5 +114,10 @@ class BPlusTree:
             leaf, pos = leaf.next, 0
         return found
 
+    def reset(self) -> None:
+        """Clear all keys and locators so the tree can be cleanly rebuilt."""
+        self.root = _Node(leaf=True)
+        self.size = 0
+
     def __len__(self) -> int:
         return self.size

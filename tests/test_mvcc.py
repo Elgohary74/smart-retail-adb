@@ -102,7 +102,8 @@ class MVCCTest(unittest.TestCase):
             tx.update_where("Items", "id = ?", [1], {"qty": 2})
             self.assertEqual(self.qty(tx, 1), 2)
             self.assertEqual(len(tx.scan("Items")), 3)
-        self.assertEqual(self.db.table("Items").count(), 5)  # 3 live rows + 2 dead versions
+        self.assertEqual(sum(1 for _ in self.db._get_table("Items").iter_records()), 5)  # 3 live + 2 dead
+        self.assertEqual(self.db.table("Items").count(), 3)  # ORM shows only visible live rows
 
     def test_vacuum_keeps_versions_needed_by_active_snapshots(self):
         old_reader = self.db.begin(Isolation.REPEATABLE_READ)
@@ -111,6 +112,7 @@ class MVCCTest(unittest.TestCase):
         self.assertEqual(self.qty(old_reader, 1), 10)
         old_reader.commit()
         self.assertEqual(self.db.vacuum(), 1)  # now the dead version can go
+        self.assertEqual(sum(1 for _ in self.db._get_table("Items").iter_records()), 3)
         self.assertEqual(self.db.table("Items").count(), 3)
         with self.db.begin() as tx:
             self.assertEqual(self.qty(tx, 1), 20)

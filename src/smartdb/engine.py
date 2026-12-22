@@ -199,7 +199,8 @@ class SmartRetailDB:
         if reset is not None:
             reset()
         for locator, record in self.tables[table_name].iter_records():
-            index.insert(record[field], locator)
+            if record[field] is not None:
+                index.insert(record[field], locator)
 
     def _save_indexes_catalog(self) -> None:
         items = []
@@ -420,11 +421,17 @@ class SmartRetailDB:
                 batch_size=batch_size,
                 snapshot=snap,
             )
+            use_mvcc = snap is not None and len(self.txn.versions) > 0
             return QueryResult(
                 columns=output_cols,
                 rows=rows,
                 table=query.table,
-                plan=self._format_plan(table, query, vectorized=vectorized, batch_size=batch_size),
+                plan=self._format_plan(
+                    table,
+                    query,
+                    vectorized=vectorized and not use_mvcc,
+                    batch_size=batch_size,
+                ),
             )
 
     def _format_plan(
@@ -525,10 +532,17 @@ class SmartRetailDB:
         *,
         batch_size: int = DEFAULT_BATCH_SIZE,
         force_plan: str | None = None,
+        txn: Transaction | None = None,
     ) -> ExecutionReport:
         return CostBasedOptimizer(self).execute_plan(
-            sql, params=params, batch_size=batch_size, force_plan=force_plan
+            sql, params=params, batch_size=batch_size, force_plan=force_plan, txn=txn
         )
+
+    def vector_store(self, table_name: str, dim: int):
+        """Open or create a fixed-dimensional VectorStore backed by this database."""
+        from .vector import VectorStore
+
+        return VectorStore(self, table_name, dim)
 
     def begin(self, isolation: Isolation | str = Isolation.REPEATABLE_READ) -> Transaction:
         """Start a transaction. Use as ``with db.begin() as tx:`` (commit/rollback automatic)."""

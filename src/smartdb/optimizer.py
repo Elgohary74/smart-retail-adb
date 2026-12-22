@@ -77,7 +77,7 @@ def _hashable_marker(value: Any) -> tuple[str, Any]:
     return (type(value).__name__, value)
 
 
-def collect_table_stats(db: "SmartRetailDB", table_name: str) -> TableStats:
+def collect_table_stats(db: "SmartRetailDB", table_name: str, txn: Any = None) -> TableStats:
     """Scan live rows of a table once to collect basic cardinality and value bounds."""
     table = db._get_table(table_name)
     fields = table.fields
@@ -87,8 +87,12 @@ def collect_table_stats(db: "SmartRetailDB", table_name: str) -> TableStats:
     mins: dict[str, Any] = {col: None for col in fields}
     maxs: dict[str, Any] = {col: None for col in fields}
     comparable = {col: True for col in fields}
+    use_mvcc = len(db.txn.versions) > 0
+    snap = db.txn.snapshot_for(txn) if use_mvcc else None
 
-    for _, record in table.iter_records():
+    for loc, record in table.iter_records():
+        if use_mvcc and not db.txn.is_visible(table_name, loc, snap):  # type: ignore[arg-type]
+            continue
         row_count += 1
         for col in fields:
             val = record.get(col)
@@ -500,6 +504,7 @@ class CostBasedOptimizer:
         *,
         batch_size: int = DEFAULT_BATCH_SIZE,
         force_plan: str | None = None,
+        txn: Any = None,
     ) -> ExecutionReport:
         """Execute a query using the optimizer's selected (or forced) plan and record actual cost."""
         opt = self.optimize(sql, params=params, batch_size=batch_size)
@@ -519,27 +524,39 @@ class CostBasedOptimizer:
             )
 
         query = bind_parameters(parse_select(sql), params)
+        self._db._acquire_read_locks(query, txn)
         reads_before = self._db.pool.stats.disk_reads
         hits_before = self._db.pool.stats.hits
         start = time.perf_counter()
 
-        if query.join is not None:
-            output_cols, rows, _ = execute_join(self._db, query, join_algorithm=chosen.plan_type)
-            table_label = f"{query.table} JOIN {query.join.table}"
-        else:
-            table = self._db._get_table(query.table)
-            output_cols = self._db._validate_query_columns(table, query)
-            is_vec = chosen.plan_type == "vectorized_scan"
-            use_idx = chosen.plan_type in {"index_lookup", "index_range_scan"}
-            rows = self._db._run_select(
-                table,
-                query,
-                output_cols,
-                vectorized=is_vec,
-                batch_size=batch_size,
-                use_index=use_idx,
-            )
-            table_label = query.table
+        with self._db._latch:
+            snap = self._db.txn.snapshot_for(txn)
+            use_mvcc = len(self._db.txn.versions) > 0
+            if query.join is not None:
+                output_cols, rows, plan_str = execute_join(
+                    self._db, query, join_algorithm=chosen.plan_type, snapshot=snap
+                )
+                table_label = f"{query.table} JOIN {query.join.table}"
+            else:
+                table = self._db._get_table(query.table)
+                output_cols = self._db._validate_query_columns(table, query)
+                is_vec = chosen.plan_type == "vectorized_scan"
+                use_idx = chosen.plan_type in {"index_lookup", "index_range_scan"}
+                rows = self._db._run_select(
+                    table,
+                    query,
+                    output_cols,
+                    vectorized=is_vec,
+                    batch_size=batch_size,
+                    use_index=use_idx,
+                    snapshot=snap,
+                )
+                table_label = query.table
+                plan_str = (
+                    self._db._format_plan(table, query, vectorized=False, batch_size=batch_size)
+                    if use_mvcc and is_vec
+                    else chosen.description
+                )
 
         elapsed = time.perf_counter() - start
         reads_delta = self._db.pool.stats.disk_reads - reads_before
@@ -550,7 +567,7 @@ class CostBasedOptimizer:
                 columns=output_cols,
                 rows=rows,
                 table=table_label,
-                plan=chosen.description,
+                plan=plan_str,
             ),
             optimization=opt,
             actual_rows=len(rows),
