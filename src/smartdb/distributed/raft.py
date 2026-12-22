@@ -136,12 +136,19 @@ class RaftNode:
         op = command["op"]
         if op == "create_table":
             return self.db_node._handle_create_table(command)
+        if op == "create_index":
+            return self.db_node._handle_create_index(command)
         if op == "insert":
             return self.db_node._handle_insert(command)
         if op == "update":
             return self.db_node._handle_update(command)
         if op == "delete":
             return self.db_node._handle_delete(command)
+        if op in {"vector_add", "vector_delete"}:
+            handler = self.db_node._handlers.get(op)
+            if handler is None:
+                raise DistributedError(f"Handler for Raft command {op!r} is not registered on {self.node_id!r}")
+            return handler(command)
         raise DistributedError(f"Unsupported Raft command op {op!r}")
 
     # -- RPC handlers ------------------------------------------------------

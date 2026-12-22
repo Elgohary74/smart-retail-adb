@@ -6,7 +6,7 @@ import threading
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import TYPE_CHECKING, Iterable, Protocol
+from typing import TYPE_CHECKING, Iterable, Protocol, runtime_checkable
 
 from .protocol import NodeUnavailableError, RPCMessage, RPCResponse
 
@@ -14,6 +14,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from .node import DatabaseNode
 
 
+@runtime_checkable
 class Transport(Protocol):
     """Minimal RPC transport interface used by nodes, routers, Raft, and 2PC."""
 

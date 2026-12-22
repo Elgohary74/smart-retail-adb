@@ -12,7 +12,7 @@ from ..vector import (
     validate_metric,
     validate_vector,
 )
-from .protocol import NodeUnavailableError, RPCMessage
+from .protocol import NodeUnavailableError
 from .sharding import ShardedCluster
 
 
@@ -68,43 +68,51 @@ class DistributedVectorStore:
         self._register_handlers()
 
     def _register_handlers(self) -> None:
-        for node in self.cluster.nodes.values():
-            def _make_store(n=node) -> VectorStore:
-                return VectorStore(n._require_db(), self.table_name, self.dim)
+        for node in self.cluster.all_nodes():
+            def _make_store(payload: dict[str, Any], n=node) -> VectorStore:
+                table = str(payload.get("table", self.table_name))
+                dim = int(payload.get("dim", self.dim))
+                return VectorStore(n._require_db(), table, dim)
 
             node.register_handler(
                 "vector_add",
                 lambda payload, make=_make_store: (
-                    make().add(payload["record_id"], payload["vector"], payload.get("metadata"))
+                    make(payload).add(payload["record_id"], payload["vector"], payload.get("metadata"))
                     or {"ok": True}
                 ),
             )
             node.register_handler(
                 "vector_delete",
-                lambda payload, make=_make_store: {"deleted": make().delete(payload["record_id"])},
+                lambda payload, make=_make_store: {"deleted": make(payload).delete(payload["record_id"])},
+            )
+            node.register_handler(
+                "vector_get",
+                lambda payload, make=_make_store: {"record": make(payload).get(payload["record_id"])},
+            )
+            node.register_handler(
+                "vector_count",
+                lambda payload, make=_make_store: {"count": make(payload).count()},
             )
             node.register_handler(
                 "vector_search",
                 lambda payload, make=_make_store: [
                     r.to_dict()
-                    for r in make().search(
+                    for r in make(payload).search(
                         payload["query"],
                         k=int(payload["k"]),
                         metric=payload.get("metric", "cosine"),
                     )
                 ],
             )
-            # Ensure the vector table exists on every currently running shard.
+            # Ensure the vector table exists on every currently running node.
             if node.running and node.db is not None:
-                _make_store()
+                VectorStore(node._require_db(), self.table_name, self.dim)
 
-    def _send(self, node_id: str, action: str, payload: dict[str, Any]) -> Any:
-        resp = self.cluster.transport.send(node_id, RPCMessage(action=action, payload=payload))
-        if not resp.ok:
-            if resp.error_type == "NodeUnavailableError":
-                raise NodeUnavailableError(resp.error or f"Node {node_id!r} unavailable")
-            raise RuntimeError(f"RPC {action!r} failed on {node_id!r}: {resp.error}")
-        return resp.data
+    def _base_payload(self, extra: dict[str, Any] | None = None) -> dict[str, Any]:
+        payload: dict[str, Any] = {"table": self.table_name, "dim": self.dim}
+        if extra:
+            payload.update(extra)
+        return payload
 
     def add(
         self,
@@ -116,15 +124,44 @@ class DistributedVectorStore:
         if not rid:
             raise ValidationError("record_id must be non-empty")
         vec = validate_vector(vector, self.dim)
-        node_id = self.cluster.router.node_for(self.table_name, rid)
-        self._send(node_id, "vector_add", {"record_id": rid, "vector": vec, "metadata": metadata})
-        return node_id
+        shard_id = self.cluster.router.node_for(self.table_name, rid)
+        self.cluster._write_shard(
+            shard_id,
+            "vector_add",
+            self._base_payload({"record_id": rid, "vector": vec, "metadata": metadata}),
+        )
+        return shard_id
+
+    def get(self, record_id: str) -> dict[str, Any] | None:
+        rid = str(record_id)
+        shard_id = self.cluster.router.node_for(self.table_name, rid)
+        data = self.cluster._read_shard(
+            shard_id,
+            "vector_get",
+            self._base_payload({"record_id": rid}),
+        )
+        return data.get("record")
 
     def delete(self, record_id: str) -> bool:
         rid = str(record_id)
-        node_id = self.cluster.router.node_for(self.table_name, rid)
-        data = self._send(node_id, "vector_delete", {"record_id": rid})
+        shard_id = self.cluster.router.node_for(self.table_name, rid)
+        data = self.cluster._write_shard(
+            shard_id,
+            "vector_delete",
+            self._base_payload({"record_id": rid}),
+        )
         return bool(data["deleted"])
+
+    def count(self, allow_partial: bool = False) -> int:
+        total = 0
+        for shard_id in self.cluster.router.node_ids:
+            try:
+                data = self.cluster._read_shard(shard_id, "vector_count", self._base_payload())
+                total += int(data["count"])
+            except NodeUnavailableError:
+                if not allow_partial:
+                    raise
+        return total
 
     def search(
         self,
@@ -142,19 +179,19 @@ class DistributedVectorStore:
         failed: list[str] = []
         candidates: list[list[VectorSearchResult]] = []
 
-        for node_id in self.cluster.router.node_ids:
+        for shard_id in self.cluster.router.node_ids:
             try:
-                raw = self._send(
-                    node_id,
+                raw = self.cluster._read_shard(
+                    shard_id,
                     "vector_search",
-                    {"query": q, "k": k, "metric": norm_metric},
+                    self._base_payload({"query": q, "k": k, "metric": norm_metric}),
                 )
-                queried.append(node_id)
+                queried.append(shard_id)
                 candidates.append([VectorSearchResult.from_dict(item) for item in raw])
             except NodeUnavailableError:
                 if not allow_partial:
                     raise
-                failed.append(node_id)
+                failed.append(shard_id)
 
         merged = merge_top_k(candidates, k=k, metric=norm_metric)
         return DistributedSearchResult(
