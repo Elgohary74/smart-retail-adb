@@ -11,10 +11,12 @@ from .protocol import (
     RPCResponse,
     ShardNotFoundError,
 )
+from .sharding import DEFAULT_SHARD_KEYS, ShardedCluster, ShardRouter
 from .transport import HttpNodeServer, HttpTransport, InMemoryTransport, Transport
 
 __all__ = [
     "ClusterConfig",
+    "DEFAULT_SHARD_KEYS",
     "DatabaseNode",
     "DistributedError",
     "DistributedTxnError",
@@ -27,5 +29,7 @@ __all__ = [
     "RPCMessage",
     "RPCResponse",
     "ShardNotFoundError",
+    "ShardRouter",
+    "ShardedCluster",
     "Transport",
 ]

@@ -75,3 +75,21 @@ print(transport.send("node-1", RPCMessage("ping")).data)
 - **Reuse `SmartRetailDB`**: Keeps each node self-contained with the custom page engine, indexes, and WAL recovery instead of building a second storage engine.
 - **Static membership**: Simpler for an undergraduate project; dynamic cluster reconfiguration is out of scope.
 - **Two transports behind one interface**: Tests run in milliseconds with `InMemoryTransport`, while `HttpNodeServer`/`HttpTransport` verify real network serialization over localhost.
+
+## 6. Data Sharding & Query Routing (`sharding.py`)
+
+Smart Retail tables use natural primary/foreign keys as default shard keys:
+- `Products` / `Inventory` -> `product_id`
+- `Customers` -> `customer_id`
+- `Orders` / `OrderItems` -> `order_id` (co-locating order headers with their line items)
+
+Placement uses SHA-256 instead of Python's randomized `hash()` so routing is deterministic across runs and processes:
+
+```text
+shard_id = int.from_bytes(sha256(f"{table}:{key}").digest()[:8], "big") % len(node_ids)
+```
+
+- Single-key `insert`, `get`, `update`, and `delete` route to the single responsible shard.
+- `scan(table, allow_partial=False)` queries all shards; if a shard is offline, it raises `NodeUnavailableError` unless `allow_partial=True`.
+- **Errors**: Missing shard key, unknown table shard key, `None` key, or invalid shard id raise `ShardNotFoundError`.
+- **Limitations**: Uses static modulo hashing; adding or removing nodes requires offline data rebalancing (consistent hashing / live resharding is out of scope).
