@@ -33,6 +33,13 @@ from .query import (
 from .storage.buffer_pool import BufferPool
 from .storage.page_file import PAGE_SIZE, PageFile
 from .storage.schema import Column, TableSchema
+from .vectorized import (
+    DEFAULT_BATCH_SIZE,
+    RecordBatch,
+    evaluate_batch_expr,
+    execute_vectorized_scan,
+    filter_batch,
+)
 
 __all__ = [
     "SmartRetailDB",
@@ -68,4 +75,9 @@ __all__ = [
     "parse_select",
     "bind_parameters",
     "evaluate_where",
+    "DEFAULT_BATCH_SIZE",
+    "RecordBatch",
+    "evaluate_batch_expr",
+    "filter_batch",
+    "execute_vectorized_scan",
 ]
