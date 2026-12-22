@@ -264,8 +264,8 @@ Uses Python's standard `unittest` framework (run with `PYTHONPATH=src python -m 
 
 | Path | Role |
 | --- | --- |
-| `benchmarks/benchmark_storage.py` | Builds a deterministic hot/cold page trace (`--seed`, `--pages`, `--accesses`, `--capacity`), compares `FIFO` vs `LRU`, and writes metrics to CSV (`benchmark_results/m1_buffer_pool.csv`). |
-| `benchmarks/benchmark_indexes.py` | Measures write and point-lookup throughput for `BPLUS` vs `LSM` across `--repeats` runs, verifies lookups, appends median summaries, and writes CSV (`benchmark_results/m2_indexes.csv`). |
+| `benchmarks/benchmark_storage.py` | Builds a deterministic hot/cold page trace (`--seed`, `--pages`, `--accesses`, `--capacity`), compares `FIFO` vs `LRU`, and writes metrics to CSV (`benchmarks/results/m1_storage.csv`). |
+| `benchmarks/benchmark_indexes.py` | Measures build cost and index size, point/range lookup, read-heavy (90/10) and write-heavy (10/90) mixes for `BPLUS` vs `LSM`, plus engine-level indexed lookup vs full scan and insert cost with/without an index (1 warm-up + `--repeats` runs, mean/median/p95/stdev, correctness asserted), and writes CSV (`benchmarks/results/m2_indexes.csv`). |
 | `benchmarks/benchmark_vectorized.py` | Benchmarks row-by-row vs. vectorized `SELECT` execution across layouts and batch sizes, asserts output equivalence on every run, and saves per-repeat + median rows to `benchmarks/results/m3_vectorized.csv`. |
 | `benchmarks/benchmark_joins.py` | Benchmarks `nested_loop`, `hash`, and `index_nested_loop` (`BPLUS`) across `unique`, `skewed`, and `selective` distributions, asserts multiset equivalence, and saves per-repeat + median rows to `benchmarks/results/m3_joins.csv`. |
 | `benchmarks/benchmark_optimizer.py` | Compares optimizer estimated cost and cardinality against measured elapsed time and buffer reads across 6 single-table and join scenarios, saving results to `benchmarks/results/m3_optimizer.csv`. |
