@@ -27,6 +27,17 @@ from .joins import (
     index_nested_loop_join,
     nested_loop_join,
 )
+from .optimizer import (
+    ColumnStats,
+    CostBasedOptimizer,
+    ExecutionReport,
+    OptimizationResult,
+    PlanCandidate,
+    TableStats,
+    collect_database_stats,
+    collect_table_stats,
+    estimate_selectivity,
+)
 from .orm import Table
 from .query import (
     Comparison,
@@ -91,6 +102,15 @@ __all__ = [
     "index_nested_loop_join",
     "choose_join_algorithm",
     "execute_join",
+    "ColumnStats",
+    "TableStats",
+    "PlanCandidate",
+    "OptimizationResult",
+    "ExecutionReport",
+    "CostBasedOptimizer",
+    "collect_table_stats",
+    "collect_database_stats",
+    "estimate_selectivity",
     "DEFAULT_BATCH_SIZE",
     "RecordBatch",
     "evaluate_batch_expr",
