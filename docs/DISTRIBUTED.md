@@ -105,3 +105,18 @@ Each `RaftNode` wraps a `DatabaseNode` and persists `{current_term, voted_for, l
   - Committed entries survive minority failures and leader changes without conflicting histories.
   - Writes fail when fewer than a majority of nodes are reachable.
   - This is a clean educational Raft implementation guided by Ongaro & Ousterhout (2014). It is tested with local simulations and is **not** a production-grade consensus engine (no randomized election timer daemon, no log compaction/snapshots, and no dynamic membership changes).
+
+## 8. Distributed Transactions — Two-Phase Commit (`txn_2pc.py`)
+
+Cross-shard updates use **Two-Phase Commit (2PC)** with persistent coordinator (`2pc_coordinator.json`) and participant (`2pc_participant.json`) logs:
+
+1. **Prepare phase**: Coordinator sends `2pc_prepare` (with retry/timeout) to every participating shard. Each `TwoPhaseParticipant` validates operations, rejects key conflicts with other `PREPARED` transactions, persists `PREPARED` + operations, and replies `VOTE_COMMIT` or `VOTE_ABORT`.
+2. **Commit/Abort phase**:
+   - If any participant votes abort or is unreachable during prepare, the coordinator logs `ABORTING` and broadcasts `2pc_abort` to all participants.
+   - If all participants vote commit, the coordinator logs `COMMITTING` (the commit point) and broadcasts idempotent `2pc_commit`. Each participant applies its operations atomically inside a local `SmartRetailDB` transaction (`with db.begin() as tx:`).
+3. **Failure recovery (`recover()`)**:
+   - Crash before decision (`INIT`): presumed abort — all participants receive `2pc_abort`.
+   - Crash after commit decision (`COMMITTING`): redo commit — all participants receive `2pc_commit`.
+   - Participant restart after prepare: `2pc_participant.json` preserves `PREPARED` state until the coordinator delivers the final decision.
+
+- **Blocking & limitations**: Classic 2PC is a **blocking protocol** — if the coordinator crashes while participants are `PREPARED`, those participants hold their prepared key locks until the coordinator recovers. Running the coordinator itself on a Raft-replicated log (to remove the single point of failure) is future work.

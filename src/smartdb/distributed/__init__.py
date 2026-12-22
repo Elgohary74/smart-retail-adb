@@ -14,6 +14,7 @@ from .protocol import (
 from .raft import RaftCluster, RaftLogEntry, RaftNode
 from .sharding import DEFAULT_SHARD_KEYS, ShardedCluster, ShardRouter
 from .transport import HttpNodeServer, HttpTransport, InMemoryTransport, Transport
+from .txn_2pc import DistributedTxnResult, TwoPhaseCommitCoordinator, TwoPhaseParticipant
 
 __all__ = [
     "ClusterConfig",
@@ -21,6 +22,7 @@ __all__ = [
     "DatabaseNode",
     "DistributedError",
     "DistributedTxnError",
+    "DistributedTxnResult",
     "HttpNodeServer",
     "HttpTransport",
     "InMemoryTransport",
@@ -36,4 +38,6 @@ __all__ = [
     "ShardRouter",
     "ShardedCluster",
     "Transport",
+    "TwoPhaseCommitCoordinator",
+    "TwoPhaseParticipant",
 ]
