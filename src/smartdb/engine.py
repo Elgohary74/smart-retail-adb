@@ -14,6 +14,7 @@ from .interfaces import (
     TableNotFoundError,
     ValidationError,
 )
+from .joins import execute_join, format_join_plan, resolve_join_plan
 from .orm import Table
 from .query import (
     Comparison,
@@ -296,8 +297,12 @@ class SmartRetailDB:
         *,
         vectorized: bool = False,
         batch_size: int = DEFAULT_BATCH_SIZE,
+        join_algorithm: str = "auto",
     ) -> list[dict[str, Any]]:
         query = bind_parameters(parse_select(sql), params)
+        if query.join is not None:
+            _, rows, _ = execute_join(self, query, join_algorithm=join_algorithm)
+            return rows
         table = self._get_table(query.table)
         output_cols = self._validate_query_columns(table, query)
         return self._run_select(
@@ -311,8 +316,17 @@ class SmartRetailDB:
         *,
         vectorized: bool = False,
         batch_size: int = DEFAULT_BATCH_SIZE,
+        join_algorithm: str = "auto",
     ) -> QueryResult:
         query = bind_parameters(parse_select(sql), params)
+        if query.join is not None:
+            output_cols, rows, plan = execute_join(self, query, join_algorithm=join_algorithm)
+            return QueryResult(
+                columns=output_cols,
+                rows=rows,
+                table=f"{query.table} JOIN {query.join.table}",
+                plan=plan,
+            )
         table = self._get_table(query.table)
         output_cols = self._validate_query_columns(table, query)
         rows = self._run_select(
@@ -359,12 +373,15 @@ class SmartRetailDB:
         *,
         vectorized: bool = False,
         batch_size: int = DEFAULT_BATCH_SIZE,
+        join_algorithm: str = "auto",
     ) -> str:
-        if vectorized:
-            validate_batch_size(batch_size)
         query = parse_select(sql)
         if params is not None:
             query = bind_parameters(query, params)
+        if query.join is not None:
+            return format_join_plan(resolve_join_plan(self, query, join_algorithm=join_algorithm))
+        if vectorized:
+            validate_batch_size(batch_size)
         table = self._get_table(query.table)
         self._validate_query_columns(table, query)
         return self._format_plan(table, query, vectorized=vectorized, batch_size=batch_size)

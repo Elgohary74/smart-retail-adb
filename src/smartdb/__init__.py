@@ -19,9 +19,18 @@ from .interfaces import (
     TableStorageProtocol,
     ValidationError,
 )
+from .joins import (
+    VALID_JOIN_ALGORITHMS,
+    choose_join_algorithm,
+    execute_join,
+    hash_join,
+    index_nested_loop_join,
+    nested_loop_join,
+)
 from .orm import Table
 from .query import (
     Comparison,
+    JoinClause,
     LogicalOp,
     NotOp,
     Parameter,
@@ -68,6 +77,7 @@ __all__ = [
     "RecordNotFoundError",
     "ValidationError",
     "SelectQuery",
+    "JoinClause",
     "Comparison",
     "LogicalOp",
     "NotOp",
@@ -75,6 +85,12 @@ __all__ = [
     "parse_select",
     "bind_parameters",
     "evaluate_where",
+    "VALID_JOIN_ALGORITHMS",
+    "nested_loop_join",
+    "hash_join",
+    "index_nested_loop_join",
+    "choose_join_algorithm",
+    "execute_join",
     "DEFAULT_BATCH_SIZE",
     "RecordBatch",
     "evaluate_batch_expr",

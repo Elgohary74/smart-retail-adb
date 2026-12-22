@@ -1,6 +1,6 @@
 # Smart Retail DB — Architecture
 
-> **Status:** Milestones 1 and 2 implemented (Storage Engine Foundation & Advanced Indexing), plus Milestone 3 Issues #2, #3, and #4 (Query Engine Interfaces, Lightweight ORM API, SQL-like `SELECT` & Filtering, and Vectorized Query Execution).
+> **Status:** Milestones 1 and 2 implemented (Storage Engine Foundation & Advanced Indexing), plus Milestone 3 Issues #2–#5 (Query Engine Interfaces, Lightweight ORM API, SQL-like `SELECT` & Filtering, Vectorized Query Execution, and `INNER JOIN` Algorithms).
 >
 > **Note:** `docs/architecture.md` (lowercase) is a legacy file and is intentionally ignored. This file (`docs/ARCHITECTURE.md`) is the authoritative architecture reference for the repository.
 
@@ -114,7 +114,9 @@ smart-retail-adb/
 │   ├── benchmark_indexes.py          # Repeatable B+ Tree vs LSM write & point-lookup benchmark
 │   ├── benchmark_storage.py          # Deterministic FIFO vs LRU buffer-pool benchmark
 │   ├── benchmark_vectorized.py       # Row-by-row vs vectorized batch SELECT benchmark
+│   ├── benchmark_joins.py            # Nested-loop vs hash vs index nested-loop JOIN benchmark
 │   └── results/
+│       ├── m3_joins.csv              # Measured M3 INNER JOIN benchmark results
 │       └── m3_vectorized.csv         # Measured M3 vectorized execution benchmark results
 ├── docs/
 │   ├── ARCHITECTURE.md               # Authoritative architecture, interfaces, file map, and Mermaid diagrams
@@ -127,6 +129,7 @@ smart-retail-adb/
 │       ├── cli.py                    # Interactive REPL (`smartdb`) and CLI argument parsing
 │       ├── engine.py                 # `SmartRetailDB` orchestrator, shared BufferPool, catalogs, CRUD, SQL
 │       ├── interfaces.py             # Protocols, `Record`, `QueryResult`, type aliases, error hierarchy
+│       ├── joins.py                  # `INNER JOIN` algorithms (nested-loop, hash, index nested-loop)
 │       ├── orm.py                    # Lightweight ORM `Table` API over `SmartRetailDB`, storage, and indexes
 │       ├── query.py                  # Recursive-descent SQL SELECT parser, AST, binder, 3-valued evaluator
 │       ├── vectorized.py             # `RecordBatch`, vectorized filter/projection, batch scan executor
@@ -147,6 +150,7 @@ smart-retail-adb/
 ├── tests/
 │   ├── test_engine.py                # Engine lifecycle, shared pool, typed schemas, update/delete, index rebuild
 │   ├── test_indexes.py               # B+ Tree, LSM Tree (tombstones, compaction, reset), auto-selection tests
+│   ├── test_joins.py                 # Nested-loop, hash, index nested-loop JOIN equivalence & validation tests
 │   ├── test_orm_and_interfaces.py    # Protocol conformance, ORM `Table` CRUD/find/range/batches, validation errors
 │   ├── test_query.py                 # SELECT parser, precedence, NULL logic, parameterization, index range scans
 │   ├── test_storage.py               # PageFile, BufferPool (multi-stream, pins), schemas, layouts, backends
@@ -193,8 +197,9 @@ You may also see local directories that are **not** part of the active tracked c
 | --- | --- |
 | `src/smartdb/__init__.py` | Re-exports `SmartRetailDB`, `Table`, `Record`, `QueryResult`, `Column`, `TableSchema`, storage/index classes, `Locator`/`RecordData`, all 5 protocols, all `SmartDBError` subclasses, and query AST/parser/evaluator helpers. |
 | `src/smartdb/cli.py` | Interactive command-line shell (`smartdb`). Supports `--db`, `--buffer-frames`, `--policy`, `--backend`, regex-parsed `CREATE TABLE` (untyped or typed with `NOT NULL`), `INSERT INTO ... VALUES (...)`, `CREATE INDEX ... USING AUTO\|BPLUS\|LSM [READS n WRITES n]`, `SELECT ...`, and meta-commands `:explain`, `:stats`, `:help`, `:quit`. |
-| `src/smartdb/engine.py` | Implements `SmartRetailDB` — owns one shared `BufferPool`, table schemas (`catalog.json`), index definitions (`indexes.json`), `StorageTable` instances, and `IndexManager`. Supports `create_table()`, `insert()`, `update()`, `delete()`, `create_index()`, parameterized `execute(sql, params=..., vectorized=..., batch_size=...)`, `execute_result(...)`, `explain(...)`, `table()`, `list_tables()`, `get_schema()`, `buffer_stats()`, and `close()`. Routes single equality and range predicates through indexes, otherwise uses row-by-row or vectorized batch scan. Rebuilds indexes on open. |
+| `src/smartdb/engine.py` | Implements `SmartRetailDB` — owns one shared `BufferPool`, table schemas (`catalog.json`), index definitions (`indexes.json`), `StorageTable` instances, and `IndexManager`. Supports `create_table()`, `insert()`, `update()`, `delete()`, `create_index()`, parameterized `execute(sql, params=..., vectorized=..., batch_size=..., join_algorithm=...)`, `execute_result(...)`, `explain(...)`, `table()`, `list_tables()`, `get_schema()`, `buffer_stats()`, and `close()`. Routes `JOIN` queries to `joins.py`, single equality/range predicates to indexes, and scans to row-by-row or vectorized execution. Rebuilds indexes on open. |
 | `src/smartdb/interfaces.py` | Defines shared type aliases (`Locator`, `RecordData`), error hierarchy (`SmartDBError`, `TableNotFoundError`, `TableExistsError`, `ColumnNotFoundError`, `RecordNotFoundError`, `ValidationError`), data models (`Record`, `QueryResult`), and five `@runtime_checkable` `Protocol` contracts (`SchemaProtocol`, `TableStorageProtocol`, `IndexProtocol`, `IndexAccessProtocol`, `QueryEngineProtocol`). |
+| `src/smartdb/joins.py` | Implements `INNER JOIN` with equality conditions: `VALID_JOIN_ALGORITHMS`, `nested_loop_join()`, `hash_join()`, `index_nested_loop_join()`, `choose_join_algorithm()`, `resolve_join_plan()`, `format_join_plan()`, and `execute_join()`. Handles duplicate keys, empty inputs, `NULL` key exclusion, `bool` vs `int` distinction, column qualification/ambiguity checks, and post-join `WHERE` filtering. |
 | `src/smartdb/orm.py` | Implements the lightweight ORM `Table` class wrapping a table in `SmartRetailDB`. Validates fields, columns, locators, record shapes, `batch_size`, and range bounds. Routes writes (`insert`, `insert_many`, partial `update`, `delete`) through `SmartRetailDB` so indexes stay in sync. Routes reads (`get`, `iter_records`, `iter_batches`, `all`, `find_records`, `find`, `find_one`, `range`, `count`) through `StorageTable` and `IndexManager` with projection and plan strings. |
 | `src/smartdb/query.py` | Tokenizer, recursive-descent parser (`parse_select`), AST (`SelectQuery`, `Comparison`, `LogicalOp`, `NotOp`, `Parameter`), safe parameter binder (`bind_parameters`), column/format helpers (`referenced_columns`, `format_expr`), and 3-valued `NULL` evaluator (`evaluate_expr`, `evaluate_where`). |
 | `src/smartdb/vectorized.py` | Pure-Python vectorized execution over columnar batches: `DEFAULT_BATCH_SIZE` (256), `validate_batch_size()`, `RecordBatch` (`from_column_dict`, `project`, `select`, `to_rows`), `evaluate_batch_expr()`, `filter_batch()`, and `execute_vectorized_scan()`. |
@@ -229,6 +234,7 @@ Uses Python's standard `unittest` framework (run with `PYTHONPATH=src python -m 
 | --- | --- |
 | `tests/test_storage.py` | Tests `PageFile`, multi-stream `BufferPool` (FIFO/LRU, pinning, unregister), `TableSchema`, `RowLayout` and `ColumnLayout` CRUD & projection I/O savings, `TransformingBackend`, `LocalObjectStore`, and `StorageTable` persistence. |
 | `tests/test_indexes.py` | Tests `BPlusTree` splits/duplicates/range/remove, `LSMTree` flush/reload/tombstones/compaction/reset, and `choose_index_type`. |
+| `tests/test_joins.py` | Tests `nested_loop`, `hash`, `index_nested_loop` (`BPLUS` and `LSM`), and `auto` `INNER JOIN` equivalence, duplicate keys, empty inputs, `NULL` exclusion, swapped `ON`, qualified/unqualified projection, post-join parameterized `WHERE`, and error handling. |
 | `tests/test_engine.py` | Tests `SmartRetailDB` full lifecycle, LSM persistence, `objects` backend, query parser safety, shared buffer pool, typed schema enforcement, `update`/`delete` index maintenance, index rebuild on open, and CLI typed field parsing. |
 | `tests/test_orm_and_interfaces.py` | Tests runtime `Protocol` conformance, ORM `Table` CRUD and persistence on `row` and `column` layouts, `find`/`range` across table scans/`BPLUS`/`LSM` indexes, `QueryResult` helpers, `execute_result()`, `iter_records`/`iter_batches`, and input validation/error hierarchy. |
 | `tests/test_query.py` | Tests SQL-like `SELECT` projection, comparisons, `IS [NOT] NULL`, `AND`/`OR`/`NOT` precedence, parentheses, 3-valued `NULL` logic, positional/named parameter binding, index equality and range scans, `explain()` plans, and invalid query rejection. |
@@ -242,6 +248,8 @@ Uses Python's standard `unittest` framework (run with `PYTHONPATH=src python -m 
 | `benchmarks/benchmark_storage.py` | Builds a deterministic hot/cold page trace (`--seed`, `--pages`, `--accesses`, `--capacity`), compares `FIFO` vs `LRU`, and writes metrics to CSV (`benchmark_results/m1_buffer_pool.csv`). |
 | `benchmarks/benchmark_indexes.py` | Measures write and point-lookup throughput for `BPLUS` vs `LSM` across `--repeats` runs, verifies lookups, appends median summaries, and writes CSV (`benchmark_results/m2_indexes.csv`). |
 | `benchmarks/benchmark_vectorized.py` | Benchmarks row-by-row vs. vectorized `SELECT` execution across layouts and batch sizes, asserts output equivalence on every run, and saves per-repeat + median rows to `benchmarks/results/m3_vectorized.csv`. |
+| `benchmarks/benchmark_joins.py` | Benchmarks `nested_loop`, `hash`, and `index_nested_loop` (`BPLUS`) across `unique`, `skewed`, and `selective` distributions, asserts multiset equivalence, and saves per-repeat + median rows to `benchmarks/results/m3_joins.csv`. |
+| `benchmarks/results/m3_joins.csv` | Tracked raw + median benchmark results from `benchmark_joins.py` (seed 42, 3 repeats). |
 | `benchmarks/results/m3_vectorized.csv` | Tracked raw + median benchmark results from `benchmark_vectorized.py` (5,000 rows, seed 42, batch sizes 64/256/1024, 3 repeats). |
 | `workloads/generate_retail_data.py` | Deterministically populates `Products`, `Customers`, `Orders`, `OrderItems`, and `Inventory` via `SmartRetailDB` (supports `--backend page\|objects`, `--layout row\|column`, and incremental appends). |
 
@@ -357,15 +365,17 @@ Every specific database exception inherits from both `SmartDBError` and the matc
 `src/smartdb/query.py` defines a small, explicit grammar parsed by a recursive-descent parser:
 
 ```ebnf
-query       := "SELECT" select_list "FROM" identifier [ "WHERE" expr ] [ ";" ]
-select_list := "*" | identifier ( "," identifier )*
+query       := "SELECT" select_list "FROM" identifier [ join_clause ] [ "WHERE" expr ] [ ";" ]
+select_list := "*" | col_ref ( "," col_ref )*
+join_clause := [ "INNER" ] "JOIN" identifier "ON" col_ref "=" col_ref
+col_ref     := identifier [ "." identifier ]
 expr        := or_expr
 or_expr     := and_expr ( "OR" and_expr )*
 and_expr    := not_expr ( "AND" not_expr )*
 not_expr    := "NOT" not_expr | primary
 primary     := "(" expr ")" | comparison
-comparison  := identifier comp_op value
-             | identifier "IS" [ "NOT" ] "NULL"
+comparison  := col_ref comp_op value
+             | col_ref "IS" [ "NOT" ] "NULL"
 comp_op     := "=" | "!=" | "<>" | "<" | "<=" | ">" | ">="
 value       := literal | placeholder
 literal     := [ "-" ] number | string | "TRUE" | "FALSE" | "NULL" | "NONE"
@@ -394,6 +404,33 @@ flowchart LR
 - **Projection pushdown:** `execute_vectorized_scan()` reads only `output_cols` plus columns referenced in `WHERE`; after filtering, `project(output_cols)` slices only the requested column lists before materializing row dicts.
 - **Usage:** Pass `vectorized=True, batch_size=N` to `SmartRetailDB.execute()`, `execute_result()`, or `explain()`. When an index fast path does not apply, `SmartRetailDB` runs `execute_vectorized_scan()` and reports `VECTORIZED SCAN <table> (layout=..., batch_size=...)` in `explain()`.
 - **Benchmark:** Reproduce with `PYTHONPATH=src python benchmarks/benchmark_vectorized.py --records 5000 --batch-sizes 64,256,1024 --repeats 3`. Raw and median timings are saved in `benchmarks/results/m3_vectorized.csv`.
+
+### 4.6 `INNER JOIN` Algorithms (`src/smartdb/joins.py`)
+
+```mermaid
+flowchart TD
+    Q["SELECT ... FROM L INNER JOIN R ON L.k = R.k"] --> R["resolve_join_plan()"]
+    R --> A{"join_algorithm"}
+    A -- nested_loop --> NL["nested_loop_join: O(N * M)"]
+    A -- hash --> HJ["hash_join: build R buckets, probe L, O(N + M)"]
+    A -- index_nested_loop --> INL["index_nested_loop_join: scan L, probe index on R.k"]
+    A -- auto --> AUTO{"index on R.k?"}
+    AUTO -- Yes --> INL
+    AUTO -- No --> HJ
+    NL --> FLT["Merge qualified dict + evaluate WHERE + PROJECT"]
+    HJ --> FLT
+    INL --> FLT
+```
+
+| Algorithm | Time complexity | Memory | Best use case | Trade-off / limitation |
+| --- | --- | --- | --- | --- |
+| `nested_loop` | `O(N × M)` | `O(1)` extra (rows loaded for scan) | Very small tables or baseline verification | Slow as table sizes grow |
+| `hash` | `O(N + M)` avg | `O(M)` hash table on right input | General equi-joins, skewed duplicates, no index | Needs memory for the build side |
+| `index_nested_loop` | `O(N × log M)` + fetches | `O(1)` extra | Small/selective left side + indexed right key | Requires an index on right key; repeated page fetches hurt under heavy duplicate skew |
+
+**Current limitations:** Equality `INNER JOIN` only (no `LEFT`/`RIGHT`/`FULL` outer joins, non-equality `ON` conditions, multi-way joins, or unaliased self-joins). `NULL` join keys never match, and `bool` values never match `int`/`float`. Note also that existing M2 `BPlusTree`/`LSMTree` indexes require non-`NULL` comparable keys.
+
+**Benchmark:** Reproduce with `PYTHONPATH=src python benchmarks/benchmark_joins.py --repeats 3 --seed 42` (saved in `benchmarks/results/m3_joins.csv`).
 
 ---
 
@@ -632,6 +669,6 @@ Both `catalog.json` and `indexes.json`, as well as LSM run flushes, are written 
 
 ## 8. Current Scope & Remaining Milestones
 
-- **Implemented:** Storage Engine (M1), Indexing (M2), Query Engine Interfaces & ORM API (M3 Issue #2), SQL-like `SELECT` & Filtering (M3 Issue #3), Vectorized Query Execution (M3 Issue #4).
-- **Planned next in M3 (Issues #5–#8):** Join algorithms (nested-loop, hash, index nested-loop), cost-based optimizer, `EXPLAIN` plan visualization, and TPC-H subset benchmarks.
+- **Implemented:** Storage Engine (M1), Indexing (M2), Query Engine Interfaces & ORM API (M3 Issue #2), SQL-like `SELECT` & Filtering (M3 Issue #3), Vectorized Query Execution (M3 Issue #4), `INNER JOIN` Algorithms (M3 Issue #5).
+- **Planned next in M3 (Issues #6–#8):** Cost-based optimizer, `EXPLAIN` plan visualization, and TPC-H subset benchmarks.
 - **Planned in M4–M5:** Transactions, MVCC, WAL, crash recovery, locking, isolation levels (M4); distributed nodes, sharding, replication/Raft, distributed transactions, vector search (M5).
