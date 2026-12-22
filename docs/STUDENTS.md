@@ -408,6 +408,7 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 | `tests/test_distributed_vector.py` | Distributed exact top-k merging, deduplication, and strict/partial shard failure (M5) |
 | `tests/test_integration.py` | End-to-end M1–M6 integration: protocols, exports, MVCC everywhere, WAL + B+Tree rebuild, Raft-replicated shards + SQL/indexes, 2PC updates/deletes, and multi-table distributed vector search (M6 #20) |
 | `tests/test_retail_workflows.py` | `RetailStore` CRUD, transactional multi-item orders, rollbacks, multi-table JOINs on row/column layouts, persistence, and CLI demo (M6 #21) |
+| `tests/test_benchmark_suite.py` | Unified `benchmarks/run_suite.py` registry, unknown-suite validation, `--quick` execution, manifest, and CSV correctness checks (M6 #22) |
 
 ---
 
@@ -501,4 +502,13 @@ Run the CLI walkthrough with:
 ```bash
 PYTHONPATH=src python3 workloads/retail_workflow_demo.py
 ```
+
+### Reproducible Benchmark Suite (M6 Issue #22)
+
+Instead of running 10 benchmark scripts one by one, use `benchmarks/run_suite.py`:
+```bash
+PYTHONPATH=src python3 benchmarks/run_suite.py --list
+PYTHONPATH=src python3 benchmarks/run_suite.py --quick --output-dir /tmp/smartdb_bench_smoke
+```
+It saves raw CSVs, charts, and a `m6_suite_manifest.json` recording your machine specs, git commit, seed, repeats, and exact commands. See [BENCHMARKS.md](BENCHMARKS.md) for the full guide.
 

@@ -1,6 +1,6 @@
 # Smart Retail DB — Architecture
 
-> **Status:** Milestones 1–5 and Milestone 6 Issues #20–#21 implemented (Component Integration & End-to-End Smart Retail Workflows). Remaining M6 work: benchmark suite (#22), performance/scalability/fault-tolerance evaluation (#23), and final report/demo (#24).
+> **Status:** Milestones 1–5 and Milestone 6 Issues #20–#22 implemented (Component Integration, End-to-End Smart Retail Workflows, and Reproducible Benchmark Suite). Remaining M6 work: performance/scalability/fault-tolerance evaluation (#23) and final report/demo (#24).
 >
 > **Note:** `docs/architecture.md` (lowercase) is a legacy file and is intentionally ignored. This file (`docs/ARCHITECTURE.md`) is the authoritative architecture reference for the repository.
 
@@ -123,6 +123,7 @@ smart-retail-adb/
 │   ├── benchmark_tpch.py             # TPC-H subset benchmark comparing plans against reference output
 │   ├── generate_m3_charts.py         # Pure-Python SVG bar-chart generator for M3 benchmark CSVs
 │   ├── metrics.py                    # Shared warm-up timing summary (mean/median/p95/stdev) & env metadata
+│   ├── run_suite.py                  # Unified reproducible benchmark runner + m6_suite_manifest.json (#22)
 │   └── results/
 │       ├── m3_environment.json       # Recorded OS, CPU, RAM, Python version for M3 benchmark runs
 │       ├── m3_joins.csv              # Measured M3 INNER JOIN benchmark results (warm-up + 5 repeats)
@@ -132,6 +133,7 @@ smart-retail-adb/
 │       └── charts/                   # Labeled pure-Python SVG latency charts for all 4 M3 benchmarks
 ├── docs/
 │   ├── ARCHITECTURE.md               # Authoritative architecture, interfaces, file map, and Mermaid diagrams
+│   ├── BENCHMARKS.md                 # Reproducible benchmark suite & command guide (M6 #22)
 │   ├── DISTRIBUTED.md                # M5 distributed architecture, Raft, 2PC, vector search, benchmarks
 │   ├── STUDENTS.md                   # Detailed undergraduate guide covering every part of the project
 │   ├── TRANSACTIONS.md               # M4 transactions, MVCC, Strict 2PL, WAL, and ARIES recovery guide
@@ -167,7 +169,7 @@ smart-retail-adb/
 │       │   ├── schema.py             # `Column`, `TableSchema`, `VALID_DTYPES`, validation, serialization
 │       │   └── table.py              # `StorageTable`: facade over `BufferPool` and `RowLayout`/`ColumnLayout`
 │       └── txn/                      # MVCC, Strict 2PL LockManager, CRC32 WAL & ARIES recovery
-├── tests/                            # 25 unittest modules (M1–M5 + integration & retail workflow tests)
+├── tests/                            # 26 unittest modules (M1–M5 + integration, retail, benchmark suite tests)
 └── workloads/
     ├── generate_retail_data.py       # Deterministic generator (Products, Customers, Orders, OrderItems, Inventory)
     ├── generate_tpch_subset.py       # Deterministic 4-table TPC-H subset, 5 queries, reference evaluators
@@ -794,8 +796,14 @@ Metadata files (`catalog.json`, `indexes.json`, `txn_meta.json`, `raft_state.jso
 
 ## 8. Current Scope & Remaining Milestones
 
-- **Implemented:** Storage Engine (M1), Indexing (M2), Query Engine & Optimization (M3 Issues #2–#8), Transactions & Recovery (M4 Issues #9–#13), Distributed Database & Vector Search (M5 Issues #14–#19), Component Integration (M6 Issue #20), and End-to-End Smart Retail Workflows (M6 Issue #21).
-- **Remaining (M6):** Benchmark suite (#22), performance/scalability/fault-tolerance evaluation (#23), and final report/demo (#24).
+- **Implemented:** Storage Engine (M1), Indexing (M2), Query Engine & Optimization (M3 Issues #2–#8), Transactions & Recovery (M4 Issues #9–#13), Distributed Database & Vector Search (M5 Issues #14–#19), Component Integration (M6 Issue #20), End-to-End Smart Retail Workflows (M6 Issue #21), and Reproducible Benchmark Suite (M6 Issue #22).
+- **Remaining (M6):** Performance/scalability/fault-tolerance evaluation (#23) and final report/demo (#24).
+
+### M6 Issue #22 Reproducible Benchmark Suite
+
+- **`benchmarks/run_suite.py`:** Unified CLI runner orchestrating all 10 M1–M5 benchmark scripts with shared `--seed`, `--repeats`, `--only`, `--quick`, `--list`, and `--output-dir` flags, writing `m6_suite_manifest.json` (environment, git commit, config, commands, elapsed time, status).
+- **Consistent M5 CLIs:** `benchmark_distributed.py`, `benchmark_vector.py`, and `benchmark_distributed_vector.py` now accept `--repeats`, `--seed`, `--output`, `--chart`, and workload-size flags, matching M1–M4.
+- **Docs & test:** `docs/BENCHMARKS.md` documents the protocol and exact reproduction commands; `tests/test_benchmark_suite.py` smoke-tests the runner and manifest output.
 
 ### M6 Issue #21 Smart Retail Workflows
 

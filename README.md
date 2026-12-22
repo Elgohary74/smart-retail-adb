@@ -165,6 +165,13 @@ PYTHONPATH=src python3 -m unittest discover -s tests -v
 
 ## Benchmarks
 
+Run all 10 M1–M5 benchmarks through the unified reproducible runner (see [docs/BENCHMARKS.md](docs/BENCHMARKS.md)):
+```bash
+PYTHONPATH=src python3 benchmarks/run_suite.py --list
+PYTHONPATH=src python3 benchmarks/run_suite.py --quick --output-dir /tmp/smartdb_bench_smoke
+PYTHONPATH=src python3 benchmarks/run_suite.py --seed 42 --repeats 5
+```
+
 All M3 benchmarks follow the reproducible protocol: **1 warm-up pass + 5 measured repeats**, reporting `mean_ms`, `median_ms`, `p95_ms`, and `stdev_ms`. Machine/OS/Python metadata is recorded in [benchmarks/results/m3_environment.json](benchmarks/results/m3_environment.json), and labeled SVG charts are generated in [benchmarks/results/charts/](benchmarks/results/charts/).
 
 | Milestone | Script | Output CSV | Command |
