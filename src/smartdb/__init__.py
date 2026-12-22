@@ -1,3 +1,8 @@
+from .distributed.vector_cluster import (
+    DistributedSearchResult,
+    DistributedVectorStore,
+    merge_top_k,
+)
 from .engine import SmartRetailDB
 from .explain import PlanNode, QueryPlan, build_query_plan, format_plan_tree
 from .indexes.bplus_tree import BPlusTree
@@ -137,4 +142,7 @@ __all__ = [
     "euclidean_distance",
     "full_scan_reference",
     "validate_vector",
+    "DistributedSearchResult",
+    "DistributedVectorStore",
+    "merge_top_k",
 ]

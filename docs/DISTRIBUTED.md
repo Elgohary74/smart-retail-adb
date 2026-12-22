@@ -132,3 +132,30 @@ Cross-shard updates use **Two-Phase Commit (2PC)** with persistent coordinator (
   - `euclidean`: Lower L2 distance is better.
 - **Tie-breaking**: Deterministic ascending `record_id` order (`(-score, record_id)` for cosine, `(score, record_id)` for euclidean).
 - **Reference baseline**: `full_scan_reference()` provides a pure-Python ground truth used in correctness tests.
+
+## 10. Distributed Vector Search (`vector_cluster.py`)
+
+`DistributedVectorStore(cluster, table_name, dim)` partitions vectors deterministically across shards using `ShardedCluster.router` and registers `vector_add`, `vector_delete`, and `vector_search` handlers on each `DatabaseNode`, each backed by a local `VectorStore`.
+
+- **Local search + merge**: `search(query, k, metric, allow_partial=False)` queries every shard for its local top-`k`, then runs `merge_top_k()` to produce the global top-`k`.
+- **Duplicate & tie handling**: `merge_top_k()` deduplicates by `record_id` (keeping the higher cosine score or lower euclidean distance) and sorts using the same deterministic tie-breaking rule as `VectorStore` (`record_id` ascending).
+- **Partial-result behavior**:
+  - `allow_partial=False` (default): any unavailable shard raises `NodeUnavailableError`.
+  - `allow_partial=True`: unavailable shards are recorded in `failed_shards`, remaining shards are merged, and `is_partial=True` is returned so callers always know the answer may be incomplete.
+- **Equivalence**: When all shards are available, results match `full_scan_reference()` exactly.
+
+### M5 Benchmark Commands & Summary
+
+```bash
+PYTHONPATH=src:. python3 benchmarks/benchmark_vector.py
+PYTHONPATH=src:. python3 benchmarks/benchmark_distributed_vector.py
+```
+
+- Single-node exact top-k (`dim=16`, 1 warm-up + 5 repeats, `benchmarks/results/m5_vector.csv`):
+  - `N=200`: ~1.83–2.05 ms mean
+  - `N=1000`: ~9.72–10.36 ms mean
+  - `N=3000`: ~30.16–31.78 ms mean
+- Distributed exact top-k (`N=600`, `dim=16`, `k=10`, 1 warm-up + 5 repeats, `benchmarks/results/m5_distributed_vector.csv`, sequential in-memory RPC):
+  - 1 node: cosine `6.10 ms` (`163.83 QPS`), euclidean `6.15 ms` (`162.66 QPS`)
+  - 2 nodes: cosine `6.17 ms` (`162.21 QPS`), euclidean `5.90 ms` (`169.61 QPS`)
+  - 4 nodes: cosine `5.39 ms` (`185.67 QPS`), euclidean `5.27 ms` (`189.74 QPS`)

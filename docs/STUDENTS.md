@@ -418,3 +418,41 @@ A *transaction* groups several changes so they all happen or none do. Read [TRAN
 - **WAL & Crash Recovery (#11):** every write is logged to `wal.log` before its data page can hit disk. On startup after a crash, `recovery.py` runs Analysis (find unfinished transactions), Redo (replay committed/logged changes), and Undo (roll back unfinished transactions with CLRs), then rebuilds indexes. Tests: `tests/test_wal_recovery.py`.
 - **Lock Manager & Deadlocks (#12):** `lock_manager.py` coordinates concurrent writers with Shared (`S`) and Exclusive (`X`) locks. If two threads wait on each other in a cycle, the wait-for graph detects the deadlock and aborts the youngest transaction so the other finishes. Tests: `tests/test_locks_deadlocks.py`.
 - **Isolation & Query Integration (#13):** `tx.execute('SELECT ...')` and `JOIN` queries respect your transaction's snapshot, and `SERIALIZABLE` adds table-level `S`/`X` locks to prevent write skew. Run `workloads/retail_order_txn.py` for a live crash-recovery demo. Tests: `tests/test_isolation_integration.py`.
+
+---
+
+## 11. Layer 7 (M5): Distributed Database & Vector Search
+
+Milestone 5 puts multiple `SmartRetailDB` instances together into a distributed database and adds exact vector similarity search — still using **only Python's standard library**. See [DISTRIBUTED.md](DISTRIBUTED.md) for full details.
+
+1. **Nodes & RPC (`src/smartdb/distributed/{protocol,transport,node}.py`, Issue #14):**
+   - Each `DatabaseNode` wraps one local `SmartRetailDB` directory and handles JSON `RPCMessage` requests (`ping`, `status`, `create_table`, `insert`, `scan`, `update`, `delete`).
+   - `InMemoryTransport` is used in fast unit tests and lets us simulate crashed nodes and network partitions. `HttpNodeServer` + `HttpTransport` run real localhost HTTP servers (`POST /rpc`).
+   - `HttpTransport` uses `ProxyHandler({})` so local `127.0.0.1` traffic never gets accidentally routed through an `HTTP_PROXY` environment variable.
+2. **Data Sharding (`src/smartdb/distributed/sharding.py`, Issue #15):**
+   - `ShardRouter` hashes `f"{table}:{key}"` with **SHA-256** (not Python's random `hash()`) and takes `% len(node_ids)` so every node gets the same routing decision on every machine.
+   - `Orders` and `OrderItems` both shard by `order_id` so related rows live on the same node.
+3. **Replication & Raft Consensus (`src/smartdb/distributed/raft.py`, Issue #16):**
+   - Replicas keep a persistent log in `raft_state.json` (plus `current_term`, `voted_for`, and `last_applied` so restarts never apply the same command twice).
+   - A leader is elected by majority vote (`N // 2 + 1`). Only the leader accepts writes (`NotLeaderError` on followers), replicates entries to peers, commits once a majority has the entry, and applies them in order to `SmartRetailDB`.
+   - If a minority of nodes go down, the cluster keeps committing; if a majority go down, writes fail cleanly instead of splitting history.
+4. **Distributed Transactions — 2PC (`src/smartdb/distributed/txn_2pc.py`, Issue #18):**
+   - When one update spans multiple shards, `TwoPhaseCommitCoordinator` runs **Two-Phase Commit**:
+     - Phase 1 (`2pc_prepare`): every shard validates ops, checks locks for conflicts, saves `PREPARED` to `2pc_participant.json`, and votes commit or abort.
+     - Phase 2: if everyone voted commit, the coordinator logs `COMMITTING` and sends `2pc_commit` (each shard applies inside a local `with db.begin() as tx:`); otherwise it logs `ABORTING` and sends `2pc_abort`.
+   - `recover()` replays `2pc_coordinator.json` after crashes: presumed abort before the decision, redo commit after `COMMITTING`.
+5. **Exact Top-k Vector Search (`src/smartdb/vector.py`, Issue #17):**
+   - `VectorStore` stores fixed-length float vectors directly in a `SmartRetailDB` table (no separate database).
+   - Rejects wrong dimensions, `bool`, `NaN`, and `Inf`. Zero vectors return `0.0` cosine similarity. Ties break deterministically by `record_id` ascending.
+   - Tested against a pure-Python `full_scan_reference()` baseline for both `cosine` and `euclidean`.
+6. **Distributed Vector Search (`src/smartdb/distributed/vector_cluster.py`, Issue #19):**
+   - `DistributedVectorStore` shards vectors across nodes by `record_id`, asks every shard for its local top-`k`, and calls `merge_top_k()` to deduplicate IDs and pick the exact global top-`k`.
+   - If a shard is down, `allow_partial=False` raises `NodeUnavailableError`, while `allow_partial=True` returns partial results with `is_partial=True` and `failed_shards`.
+
+### Quick Demo Commands (M5)
+```bash
+PYTHONPATH=src python3 -m unittest tests/test_distributed_arch.py tests/test_sharding.py tests/test_raft.py tests/test_distributed_txn.py tests/test_vector_search.py tests/test_distributed_vector.py -v
+PYTHONPATH=src:. python3 benchmarks/benchmark_vector.py
+PYTHONPATH=src:. python3 benchmarks/benchmark_distributed_vector.py
+```
+

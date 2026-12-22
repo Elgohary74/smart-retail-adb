@@ -15,14 +15,17 @@ from .raft import RaftCluster, RaftLogEntry, RaftNode
 from .sharding import DEFAULT_SHARD_KEYS, ShardedCluster, ShardRouter
 from .transport import HttpNodeServer, HttpTransport, InMemoryTransport, Transport
 from .txn_2pc import DistributedTxnResult, TwoPhaseCommitCoordinator, TwoPhaseParticipant
+from .vector_cluster import DistributedSearchResult, DistributedVectorStore, merge_top_k
 
 __all__ = [
     "ClusterConfig",
     "DEFAULT_SHARD_KEYS",
     "DatabaseNode",
     "DistributedError",
+    "DistributedSearchResult",
     "DistributedTxnError",
     "DistributedTxnResult",
+    "DistributedVectorStore",
     "HttpNodeServer",
     "HttpTransport",
     "InMemoryTransport",
@@ -40,4 +43,5 @@ __all__ = [
     "Transport",
     "TwoPhaseCommitCoordinator",
     "TwoPhaseParticipant",
+    "merge_top_k",
 ]
