@@ -844,8 +844,10 @@ Full design, message formats, local setup, and benchmark summary: [DISTRIBUTED.m
 | `tests/test_distributed_txn.py` | 2PC multi-shard commit, abort/unreachable rollback, coordinator crash recovery, and participant restart tests (#18). |
 | `tests/test_vector_search.py` | Persistence, upsert, validation, zero vectors, tie-breaking, and `full_scan_reference` equivalence tests (#17). |
 | `tests/test_distributed_vector.py` | Multi-shard equivalence, `merge_top_k` dedup/ties, and strict vs partial search tests (#19). |
-| `benchmarks/benchmark_vector.py` | Exact top-k latency across dataset sizes and `k` -> `benchmarks/results/m5_vector.csv` & `m5_environment.json`. |
-| `benchmarks/benchmark_distributed_vector.py` | Distributed exact top-k latency & QPS across node counts -> `benchmarks/results/m5_distributed_vector.csv`. |
+| `benchmarks/benchmark_vector.py` | Exact top-k latency across dataset sizes and `k` (with `correctness_ok` assertions) -> `benchmarks/results/m5_vector.csv`, `m5_environment.json`, `charts/m5_vector_latency.svg`. |
+| `benchmarks/benchmark_distributed_vector.py` | Distributed exact top-k latency & QPS across node counts (with `correctness_ok` assertions) -> `benchmarks/results/m5_distributed_vector.csv`, `charts/m5_distributed_vector.svg`. |
+| `benchmarks/benchmark_distributed.py` | Sharding read/write scaling, Raft 3 vs 5 replication, failover, 2PC vs local, and crash recovery -> `benchmarks/results/m5_distributed.csv`, `charts/m5_distributed_latency.svg`. |
+| `workloads/retail_distributed_demo.py` | Runnable end-to-end M5 retail demo (sharding, Raft failover, 2PC crash recovery, distributed top-k vector search). |
 
 ### M5 Distributed & Vector Architecture
 

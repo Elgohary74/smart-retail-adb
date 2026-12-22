@@ -132,6 +132,15 @@ class DistributedArchitectureTests(unittest.TestCase):
             for node in nodes:
                 node.stop()
 
+    def test_retail_distributed_demo_runs_cleanly(self) -> None:
+        from workloads.retail_distributed_demo import run_demo
+
+        summary = run_demo(verbose=False)
+        self.assertEqual(summary["tx_2pc_state"], "COMMITTED")
+        self.assertEqual(summary["recovered_tx_state"], "COMMITTED")
+        self.assertEqual(summary["raft_replicated_ids"], [10, 11])
+        self.assertEqual(summary["vector_top2"], ["p-keyboard", "p-mouse"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,13 @@
+suite,variant,nodes,ops,mean_ms,median_ms,p95_ms,stdev_ms,ops_per_sec,correctness_ok
+sharding_write,1_nodes,1,60,2.7187,2.616,3.0408,0.2215,22069.4,True
+sharding_read,1_nodes,1,60,2.6484,2.6435,2.7087,0.0448,22655.2,True
+sharding_write,2_nodes,2,60,2.0393,2.0372,2.2371,0.1396,29421.9,True
+sharding_read,2_nodes,2,60,1.6245,1.6166,1.6728,0.0342,36934.4,True
+sharding_write,4_nodes,4,60,1.6531,1.6228,1.7868,0.0856,36295.4,True
+sharding_read,4_nodes,4,60,1.0888,1.0828,1.1412,0.0327,55106.5,True
+raft_replication,3_replicas,3,30,30.7969,30.9658,31.3756,0.733,974.1,True
+raft_replication,5_replicas,5,30,49.0438,50.8089,51.151,2.6298,611.7,True
+raft_failover,3_replicas,3,1,1.9232,1.931,2.197,0.2071,520.0,True
+txn_2pc_vs_local,local_1_node,1,20,1.8392,1.7008,2.1962,0.3211,10874.3,True
+txn_2pc_vs_local,2pc_2_shards,2,20,19.7505,20.285,20.4807,0.9151,1012.6,True
+txn_2pc_recovery,crash_after_commit,2,1,2.4633,2.3585,2.9804,0.347,406.0,True

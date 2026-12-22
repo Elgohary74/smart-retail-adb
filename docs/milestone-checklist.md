@@ -45,6 +45,7 @@
 - [x] Issue #17: Fixed-dimensional `VectorStore` in `SmartRetailDB`, exact top-k `cosine`/`euclidean`, validation, zero-vector & tie-breaking rules, benchmark (`tests/test_vector_search.py`, `benchmarks/results/m5_vector.csv`)
 - [x] Issue #18: Two-Phase Commit (`TwoPhaseCommitCoordinator`, `TwoPhaseParticipant`), persistent logs, crash injection & recovery (`tests/test_distributed_txn.py`)
 - [x] Issue #19: `DistributedVectorStore`, `merge_top_k()` dedup/ties, strict vs partial shard failure modes, distributed benchmark & docs (`tests/test_distributed_vector.py`, `benchmarks/results/m5_distributed_vector.csv`, `docs/DISTRIBUTED.md`)
+- [x] M5 evidence package: sharding/Raft/failover/2PC/recovery benchmark (`benchmarks/benchmark_distributed.py` → `m5_distributed.csv`), `correctness_ok` assertions in all M5 CSVs, labeled SVG charts (`benchmarks/results/charts/m5_*.svg`), results analysis in `docs/DISTRIBUTED.md`, and end-to-end demo (`workloads/retail_distributed_demo.py`)
 
 ## Declared scope\n- No `GROUP BY`/aggregates/`ORDER BY`; TPC-H subset = scan/filter/join cores of Q1, Q3, Q6, Q12, Q19 (see README).\n\n## Before formal submission
 - [x] Record OS, Python version, machine specs, seed, commands, and repeated-run mean/median/p95/stdev for M3 (`benchmarks/results/m3_environment.json`)

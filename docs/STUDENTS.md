@@ -451,7 +451,9 @@ Milestone 5 puts multiple `SmartRetailDB` instances together into a distributed 
 
 ### Quick Demo Commands (M5)
 ```bash
+PYTHONPATH=src python3 workloads/retail_distributed_demo.py
 PYTHONPATH=src python3 -m unittest tests/test_distributed_arch.py tests/test_sharding.py tests/test_raft.py tests/test_distributed_txn.py tests/test_vector_search.py tests/test_distributed_vector.py -v
+PYTHONPATH=src:. python3 benchmarks/benchmark_distributed.py
 PYTHONPATH=src:. python3 benchmarks/benchmark_vector.py
 PYTHONPATH=src:. python3 benchmarks/benchmark_distributed_vector.py
 ```

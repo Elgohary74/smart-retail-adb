@@ -144,18 +144,64 @@ Cross-shard updates use **Two-Phase Commit (2PC)** with persistent coordinator (
   - `allow_partial=True`: unavailable shards are recorded in `failed_shards`, remaining shards are merged, and `is_partial=True` is returned so callers always know the answer may be incomplete.
 - **Equivalence**: When all shards are available, results match `full_scan_reference()` exactly.
 
-### M5 Benchmark Commands & Summary
+### M5 Benchmark Commands, Tables & Analysis
+
+All M5 benchmarks follow the course protocol (1 warm-up + 5 measured repeats, deterministic seed, environment metadata in `benchmarks/results/m5_environment.json`, correctness asserted and recorded as `correctness_ok=True`).
 
 ```bash
+PYTHONPATH=src:. python3 benchmarks/benchmark_distributed.py
 PYTHONPATH=src:. python3 benchmarks/benchmark_vector.py
 PYTHONPATH=src:. python3 benchmarks/benchmark_distributed_vector.py
+PYTHONPATH=src python3 workloads/retail_distributed_demo.py
 ```
 
-- Single-node exact top-k (`dim=16`, 1 warm-up + 5 repeats, `benchmarks/results/m5_vector.csv`):
-  - `N=200`: ~1.83–2.05 ms mean
-  - `N=1000`: ~9.72–10.36 ms mean
-  - `N=3000`: ~30.16–31.78 ms mean
-- Distributed exact top-k (`N=600`, `dim=16`, `k=10`, 1 warm-up + 5 repeats, `benchmarks/results/m5_distributed_vector.csv`, sequential in-memory RPC):
-  - 1 node: cosine `6.10 ms` (`163.83 QPS`), euclidean `6.15 ms` (`162.66 QPS`)
-  - 2 nodes: cosine `6.17 ms` (`162.21 QPS`), euclidean `5.90 ms` (`169.61 QPS`)
-  - 4 nodes: cosine `5.39 ms` (`185.67 QPS`), euclidean `5.27 ms` (`189.74 QPS`)
+#### Labeled Charts
+- [m5_distributed_latency.svg](../benchmarks/results/charts/m5_distributed_latency.svg) — Sharding, Raft replication, failover, 2PC vs. local, and crash recovery
+- [m5_vector_latency.svg](../benchmarks/results/charts/m5_vector_latency.svg) — Single-node exact top-k scaling (`N=200/1000/3000`, `k=10`)
+- [m5_distributed_vector.svg](../benchmarks/results/charts/m5_distributed_vector.svg) — Distributed exact top-k across `1/2/4` nodes (`N=600`, `k=10`)
+
+#### Measured Results — Distributed Systems (`benchmarks/results/m5_distributed.csv`)
+
+| Suite | Variant | Nodes | Ops | Median (ms) | Mean (ms) | p95 (ms) | Throughput (ops/s) | Correct |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
+| `sharding_write` | `1_nodes` | 1 | 60 | 2.62 | 2.72 | 3.04 | 22,069.4 | Yes |
+| `sharding_read` | `1_nodes` | 1 | 60 | 2.64 | 2.65 | 2.71 | 22,655.2 | Yes |
+| `sharding_write` | `2_nodes` | 2 | 60 | 2.04 | 2.04 | 2.24 | 29,421.9 | Yes |
+| `sharding_read` | `2_nodes` | 2 | 60 | 1.62 | 1.62 | 1.67 | 36,934.4 | Yes |
+| `sharding_write` | `4_nodes` | 4 | 60 | 1.62 | 1.65 | 1.79 | 36,295.4 | Yes |
+| `sharding_read` | `4_nodes` | 4 | 60 | 1.08 | 1.09 | 1.14 | 55,106.5 | Yes |
+| `raft_replication` | `3_replicas` | 3 | 30 | 30.97 | 30.80 | 31.38 | 974.1 | Yes |
+| `raft_replication` | `5_replicas` | 5 | 30 | 50.81 | 49.04 | 51.15 | 611.7 | Yes |
+| `raft_failover` | `3_replicas` | 3 | 1 | 1.93 | 1.92 | 2.20 | 520.0 | Yes |
+| `txn_2pc_vs_local` | `local_1_node` | 1 | 20 | 1.70 | 1.84 | 2.20 | 10,874.3 | Yes |
+| `txn_2pc_vs_local` | `2pc_2_shards` | 2 | 20 | 20.29 | 19.75 | 20.48 | 1,012.6 | Yes |
+| `txn_2pc_recovery` | `crash_after_commit` | 2 | 1 | 2.36 | 2.46 | 2.98 | 406.0 | Yes |
+
+#### Measured Results — Single-Node Exact Top-k Vector Search (`benchmarks/results/m5_vector.csv`, `dim=16`, `k=10`)
+
+| Dataset Size | Metric | Median (ms) | Mean (ms) | p95 (ms) | Correct |
+| ---: | --- | ---: | ---: | ---: | :---: |
+| 200 | `cosine` | 1.91 | 1.94 | 2.00 | Yes |
+| 200 | `euclidean` | 1.89 | 1.93 | 2.03 | Yes |
+| 1000 | `cosine` | 10.11 | 10.21 | 10.59 | Yes |
+| 1000 | `euclidean` | 9.77 | 9.74 | 9.89 | Yes |
+| 3000 | `cosine` | 32.03 | 32.25 | 33.43 | Yes |
+| 3000 | `euclidean` | 30.91 | 30.90 | 32.15 | Yes |
+
+#### Measured Results — Distributed Exact Top-k Vector Search (`benchmarks/results/m5_distributed_vector.csv`, `N=600`, `dim=16`, `k=10`)
+
+| Nodes | Metric | Median (ms) | Mean (ms) | p95 (ms) | QPS | Correct |
+| ---: | --- | ---: | ---: | ---: | ---: | :---: |
+| 1 | `cosine` | 6.38 | 6.29 | 6.46 | 159.06 | Yes |
+| 1 | `euclidean` | 5.87 | 6.02 | 6.38 | 166.15 | Yes |
+| 2 | `cosine` | 6.38 | 6.33 | 6.75 | 157.93 | Yes |
+| 2 | `euclidean` | 5.69 | 5.68 | 5.69 | 176.06 | Yes |
+| 4 | `cosine` | 5.40 | 5.42 | 5.51 | 184.57 | Yes |
+| 4 | `euclidean` | 5.13 | 5.13 | 5.15 | 194.86 | Yes |
+
+#### Results Analysis & Bottlenecks
+- **Sharding scales locally because scans shrink per shard:** Point reads drop from `2.64 ms` (1 node) to `1.08 ms` (4 nodes, **2.4× speedup**) because `DatabaseNode._handle_scan()` scans only ~`1/4` of the records per shard. Writes improve similarly (`2.62 ms` → `1.62 ms`).
+- **Raft pays quorum + atomic-persistence cost:** Moving from 3 to 5 replicas increases 30-write latency from `30.97 ms` to `50.81 ms` (**1.64×**) because the leader sequentially replicates and atomically writes `raft_state.json` on each peer (plus one extra commit-index propagation round). Failover + catch-up completes in `1.93 ms` with zero conflicting history.
+- **2PC overhead vs. single-node transactions:** 20 cross-shard 2PC transactions take `20.29 ms` vs. `1.70 ms` for 20 local transactions (**~11.9×** overhead) due to two sequential RPC rounds, atomic JSON logging on both coordinator and participants, and per-shard M4 WAL commits. Coordinator crash recovery after commit decision completes in `2.36 ms`.
+- **Exact vector search scales linearly `O(N)`:** Single-node latency grows linearly from `~1.9 ms` (`N=200`) to `~10 ms` (`N=1000`) to `~31 ms` (`N=3000`) regardless of `k` (`1`–`50`), confirming that scanning and scoring every vector dominates runtime.
+- **Sequential scatter-gather limits distributed vector speedup:** Because `DistributedVectorStore.search()` queries shards sequentially in-memory (no network parallelism across threads/hosts), latency drops modestly from `~6.3 ms` (1 node) to `~5.4 ms` (4 nodes) rather than dividing by 4. Real multi-process parallel scatter-gather is left as future work (and approximate ANN/HNSW is optional Bonus M7).
