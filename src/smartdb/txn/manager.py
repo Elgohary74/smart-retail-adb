@@ -110,6 +110,26 @@ class Transaction:
     def scan(self, table: str) -> list[dict[str, Any]]:
         return [record for _, record in self.find(table)]
 
+    def execute(
+        self,
+        sql: str,
+        params: Sequence[Any] | Mapping[str, Any] | None = None,
+        *,
+        vectorized: bool = False,
+        batch_size: int = 256,
+        join_algorithm: str = "auto",
+    ) -> list[dict[str, Any]]:
+        """Execute a SQL-like SELECT / JOIN query under this transaction's snapshot."""
+        self._require_active()
+        return self.manager.db.execute(
+            sql,
+            params,
+            vectorized=vectorized,
+            batch_size=batch_size,
+            join_algorithm=join_algorithm,
+            txn=self,
+        )
+
     # -- writes ------------------------------------------------------------
     def insert(self, table: str, record: dict[str, Any]) -> Locator:
         self._require_active()
@@ -226,6 +246,12 @@ class TransactionManager:
 
     def take_snapshot(self, xid: int) -> Snapshot:
         return Snapshot(seq=self.commit_seq, xid=xid)
+
+    def snapshot_for(self, txn: Transaction | None) -> Snapshot:
+        """Return the MVCC snapshot for ``txn`` (or a committed-only snapshot if ``None``)."""
+        if txn is None:
+            return self.take_snapshot(0)
+        return txn._statement_snapshot()
 
     # -- logging helpers --------------------------------------------------------
     def crash(self, point: str) -> None:

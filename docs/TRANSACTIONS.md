@@ -99,3 +99,15 @@ Updating or deleting a row whose `xmax` is already set by another transaction ra
 * **Re-entrancy & upgrades:** a transaction holding `X` may re-acquire `S`/`X` without waiting; holding `S` and requesting `X` upgrades immediately when sole holder or waits with upgrade priority.
 * **Deadlock detection:** whenever a thread blocks, `LockManager` builds the **wait-for graph** (`waiter -> blockers`) and runs DFS cycle detection. If a cycle is found, the **youngest** transaction (largest `xid`) is chosen as the victim, receives `DeadlockError`, is automatically rolled back, and releases all locks so the remaining transactions finish.
 * **Timeouts:** lock waits default to 5s and raise `LockTimeoutError` if exceeded.
+## 5. Isolation Levels and Query Integration (issue #13)
+
+| Anomaly | `READ COMMITTED` | `REPEATABLE READ` (Snapshot Isolation) | `SERIALIZABLE` (Snapshot + Strict 2PL Table Locks) |
+| --- | --- | --- | --- |
+| Dirty read | Prevented | Prevented | Prevented |
+| Non-repeatable read | Allowed | Prevented | Prevented |
+| Phantom read | Allowed | Prevented | Prevented |
+| Lost update | Prevented (`update_where` re-reads) | Prevented (first-updater-wins) | Prevented (Strict 2PL) |
+| Write skew | Allowed | Allowed | **Prevented** (table `S`/`X` locks + deadlock abort) |
+
+* **Query integration:** `tx.execute(sql, params)` and `db.execute(sql, params, txn=tx)` run `SELECT`, indexed lookups (B+ Tree & LSM), and `INNER JOIN` queries under the transaction's MVCC snapshot. Auto-commit `db.execute()` uses a committed-only snapshot so uncommitted or MVCC-deleted versions never leak.
+* **Worked retail demo:** `PYTHONPATH=src python workloads/retail_order_txn.py` runs an atomic order + inventory decrement, injects a crash before commit on a second order, and verifies ARIES recovery.

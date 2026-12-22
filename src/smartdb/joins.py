@@ -376,6 +376,7 @@ def execute_join(
     *,
     vectorized: bool = False,
     batch_size: int = DEFAULT_BATCH_SIZE,
+    snapshot: Any = None,
 ) -> tuple[tuple[str, ...], list[dict[str, Any]], str]:
     """Execute an INNER JOIN query and return (column_names, rows, plan_str)."""
     if vectorized:
@@ -383,8 +384,24 @@ def execute_join(
     plan = resolve_join_plan(db, query, join_algorithm=join_algorithm)
     left_table = db._get_table(plan.left_name)
     right_table = db._get_table(plan.right_name)
+    use_mvcc = snapshot is not None and len(db.txn.versions) > 0
 
-    if plan.algorithm == "index_nested_loop":
+    if use_mvcc:
+        left_rows = [
+            row
+            for loc, row in left_table.iter_records(columns=plan.left_read_cols)
+            if db.txn.is_visible(plan.left_name, loc, snapshot)
+        ]
+        right_rows = [
+            row
+            for loc, row in right_table.iter_records(columns=plan.right_read_cols)
+            if db.txn.is_visible(plan.right_name, loc, snapshot)
+        ]
+        if plan.algorithm == "nested_loop":
+            pairs = nested_loop_join(left_rows, right_rows, plan.left_key, plan.right_key)
+        else:
+            pairs = hash_join(left_rows, right_rows, plan.left_key, plan.right_key)
+    elif plan.algorithm == "index_nested_loop":
         pairs = index_nested_loop_join(
             left_table=left_table,
             right_table=right_table,
