@@ -367,7 +367,7 @@ Creates and populates all 5 retail tables (`Products`, `Customers`, `Orders`, `O
 
 ### Benchmarks (`benchmarks/`)
 - `benchmark_storage.py`: compares `FIFO` vs `LRU` buffer-pool hit rates on identical hot/cold access traces.
-- `benchmark_indexes.py`: compares `BPLUS` vs `LSM` write and point-lookup throughput across repeated runs.
+- `benchmark_indexes.py`: compares `BPLUS` vs `LSM` (build time, index size, point/range lookup, read-heavy and write-heavy mixes) and indexed lookup vs full table scan, with 1 warm-up + 5 repeats. Results are committed in `benchmarks/results/`.
 
 ---
 
@@ -403,3 +403,18 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 4. **If indexed:** calls `index_manager.search(...)` → B+ Tree or LSM returns matching `(page_id, slot_id)` locators → `StorageTable.get_record(locator)` fetches each row through `BufferPool` → re-checks filters → projects `["name"]`.
 5. **If not indexed:** calls `StorageTable.iter_records(columns=["name", "product_id"])` (in `ColumnLayout`, only those two column files are read!) → filters rows → projects `["name"]`.
 6. **Returns** `QueryResult(columns=("name",), rows=[...], table="Products", plan="...")`.
+
+---
+
+## 10. Layer 6 (M4): Transactions
+
+A *transaction* groups several changes so they all happen or none do. Read [TRANSACTIONS.md](TRANSACTIONS.md) for the full story.
+
+- `with db.begin() as tx:` starts a transaction; leaving the block commits, an exception rolls back.
+- Each transaction remembers what it did (its **write set**). Rollback just undoes those steps in reverse order.
+- We never overwrite a row. An update closes the old *version* (sets `xmax`) and adds a new one (`xmin`). Other transactions look at the ids to decide which version they may see. That is MVCC.
+- Tests: `tests/test_txn_lifecycle.py`.
+- **Isolation levels (#10):** READ COMMITTED re-reads the latest committed data for each statement; REPEATABLE READ keeps one snapshot for the whole transaction. Two transactions changing the same row cannot both win: the second gets `WriteConflictError`. `db.vacuum()` cleans old versions nobody can see. Tests: `tests/test_mvcc.py`.
+- **WAL & Crash Recovery (#11):** every write is logged to `wal.log` before its data page can hit disk. On startup after a crash, `recovery.py` runs Analysis (find unfinished transactions), Redo (replay committed/logged changes), and Undo (roll back unfinished transactions with CLRs), then rebuilds indexes. Tests: `tests/test_wal_recovery.py`.
+- **Lock Manager & Deadlocks (#12):** `lock_manager.py` coordinates concurrent writers with Shared (`S`) and Exclusive (`X`) locks. If two threads wait on each other in a cycle, the wait-for graph detects the deadlock and aborts the youngest transaction so the other finishes. Tests: `tests/test_locks_deadlocks.py`.
+- **Isolation & Query Integration (#13):** `tx.execute('SELECT ...')` and `JOIN` queries respect your transaction's snapshot, and `SERIALIZABLE` adds table-level `S`/`X` locks to prevent write skew. Run `workloads/retail_order_txn.py` for a live crash-recovery demo. Tests: `tests/test_isolation_integration.py`.

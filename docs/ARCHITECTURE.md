@@ -264,8 +264,8 @@ Uses Python's standard `unittest` framework (run with `PYTHONPATH=src python -m 
 
 | Path | Role |
 | --- | --- |
-| `benchmarks/benchmark_storage.py` | Builds a deterministic hot/cold page trace (`--seed`, `--pages`, `--accesses`, `--capacity`), compares `FIFO` vs `LRU`, and writes metrics to CSV (`benchmark_results/m1_buffer_pool.csv`). |
-| `benchmarks/benchmark_indexes.py` | Measures write and point-lookup throughput for `BPLUS` vs `LSM` across `--repeats` runs, verifies lookups, appends median summaries, and writes CSV (`benchmark_results/m2_indexes.csv`). |
+| `benchmarks/benchmark_storage.py` | Builds a deterministic hot/cold page trace (`--seed`, `--pages`, `--accesses`, `--capacity`), compares `FIFO` vs `LRU`, and writes metrics to CSV (`benchmarks/results/m1_storage.csv`). |
+| `benchmarks/benchmark_indexes.py` | Measures build cost and index size, point/range lookup, read-heavy (90/10) and write-heavy (10/90) mixes for `BPLUS` vs `LSM`, plus engine-level indexed lookup vs full scan and insert cost with/without an index (1 warm-up + `--repeats` runs, mean/median/p95/stdev, correctness asserted), and writes CSV (`benchmarks/results/m2_indexes.csv`). |
 | `benchmarks/benchmark_vectorized.py` | Benchmarks row-by-row vs. vectorized `SELECT` execution across layouts and batch sizes, asserts output equivalence on every run, and saves per-repeat + median rows to `benchmarks/results/m3_vectorized.csv`. |
 | `benchmarks/benchmark_joins.py` | Benchmarks `nested_loop`, `hash`, and `index_nested_loop` (`BPLUS`) across `unique`, `skewed`, and `selective` distributions, asserts multiset equivalence, and saves per-repeat + median rows to `benchmarks/results/m3_joins.csv`. |
 | `benchmarks/benchmark_optimizer.py` | Compares optimizer estimated cost and cardinality against measured elapsed time and buffer reads across 6 single-table and join scenarios, saving results to `benchmarks/results/m3_optimizer.csv`. |
@@ -789,3 +789,32 @@ Both `catalog.json` and `indexes.json`, as well as LSM run flushes, are written 
 
 - **Implemented:** Storage Engine (M1), Indexing (M2), and Query Engine & Optimization (M3 Issues #2–#8: Interfaces, ORM API, SQL-like `SELECT` & Filtering, Vectorized Execution, `INNER JOIN` Algorithms, Cost-Based Optimizer, `EXPLAIN` Visualization, and TPC-H Subset Benchmarks).
 - **Planned in M4–M5:** Transactions, MVCC, WAL, crash recovery, locking, isolation levels (M4); distributed nodes, sharding, replication/Raft, distributed transactions, vector search (M5).
+
+---
+
+## 9. M4 — Transactions & Recovery
+
+Full design, isolation matrix and recovery procedure: [TRANSACTIONS.md](TRANSACTIONS.md). Source lives in `src/smartdb/txn/` (`errors.py`, `versions.py` = MVCC version metadata + snapshots, `manager.py` = `Transaction` / `TransactionManager`).
+
+- **Issue #9 (lifecycle):** `db.begin()` returns a `Transaction` (ACTIVE -> COMMITTED / ABORTED). Writes append to a per-transaction write set; rollback undoes it newest-first. Rows get `xmin`/`xmax` metadata kept in `VersionStore` so uncommitted data is invisible to other transactions.
+- **Issue #10 (MVCC):** snapshots `(seq, xid)`, READ COMMITTED (per-statement snapshot) and REPEATABLE READ (per-transaction snapshot), first-updater-wins `WriteConflictError`, and `db.vacuum()` that only drops versions older than every active snapshot.
+- **Issue #11 (WAL & ARIES recovery):** `wal.py` (CRC32-framed JSONL with LSNs and `fsync`), `BufferPool.before_write` WAL hook, `recovery.py` (checkpoints + ARIES Analysis/Redo/Undo with CLRs and idempotent `redo_insert`/`redo_delete`), and crash-injection hooks.
+- **Issue #12 (Locks & deadlocks):** `lock_manager.py` (Strict 2PL with `S`/`X` locks, FIFO queues, lock upgrades, timeouts, and DFS wait-for-graph deadlock detection aborting the youngest transaction).
+- **Issue #13 (Isolation & integration):** `tx.execute()` / `db.execute(..., txn=tx)` integrate MVCC snapshots and `SERIALIZABLE` Strict 2PL table locks with `SELECT`, indexed lookups, and `INNER JOIN`; `workloads/retail_order_txn.py` demonstrates concurrent orders and crash recovery.
+
+### M4 Transaction & ARIES Recovery Flow
+
+```mermaid
+flowchart LR
+    Client["Client / Workload"] --> Tx["Transaction (begin / commit / rollback)"]
+    Tx --> LM["LockManager (S/X Strict 2PL + Wait-For Graph)"]
+    Tx --> MVCC["VersionStore (xmin/xmax + Snapshots + Vacuum)"]
+    Tx --> WAL["WriteAheadLog (CRC32 + LSN + fsync)"]
+    Tx --> Pool["BufferPool (before_write -> wal.flush)"]
+    Pool --> Storage["RowLayout / ColumnLayout (redo_insert / redo_delete)"]
+    WAL --> Rec["ARIES Recovery (Analysis -> Redo -> Undo + CLRs)"]
+    Rec --> Storage
+    Rec --> Idx["IndexManager (rebuild B+ Tree / LSM)"]
+```
+
+- **M4 benchmarks & artifacts:** `benchmarks/benchmark_txn.py` writes `benchmarks/results/m4_txn.csv`, `benchmarks/results/m4_environment.json`, and `benchmarks/results/charts/m4_txn_recovery.svg`.

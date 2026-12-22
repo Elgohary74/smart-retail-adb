@@ -182,6 +182,27 @@ class RowLayout:
             self._write_slots(page_id, slots)
             return self.insert(normalized)
 
+    def redo_insert(self, locator: tuple[int, int] | list[int], record: dict[str, Any]) -> None:
+        """Recovery: place ``record`` at exactly ``locator`` (idempotent)."""
+        page_id, slot_id = int(locator[0]), int(locator[1])
+        while self.pool.stream_page_count(self.stream) <= page_id:
+            self.pool.allocate_page(self.stream)
+        slots = self._read_slots(page_id)
+        while len(slots) <= slot_id:
+            slots.append(None)
+        slots[slot_id] = record
+        self._write_slots(page_id, slots)
+
+    def redo_delete(self, locator: tuple[int, int] | list[int]) -> None:
+        """Recovery: clear the slot if it is still occupied (idempotent)."""
+        page_id, slot_id = int(locator[0]), int(locator[1])
+        if page_id >= self.pool.stream_page_count(self.stream):
+            return
+        slots = self._read_slots(page_id)
+        if slot_id < len(slots) and slots[slot_id] is not None:
+            slots[slot_id] = None
+            self._write_slots(page_id, slots)
+
     def iter_records(
         self, columns: Sequence[str] | None = None
     ) -> Iterator[tuple[tuple[int, int], dict[str, Any]]]:
@@ -332,6 +353,21 @@ class ColumnLayout:
         for stream, page_id, data in planned_writes:
             self.pool.write_page(page_id, data, stream_id=stream)
         return 0, row_id
+
+    def redo_insert(self, locator: tuple[int, int] | list[int], record: dict[str, Any]) -> None:
+        """Recovery: append the row if it is missing (idempotent)."""
+        row_id = int(locator[1])
+        if row_id < self._total_rows:
+            return
+        if row_id != self._total_rows:
+            raise ValueError(f"Cannot redo insert at row {row_id}; table has {self._total_rows} rows")
+        self.insert(record)
+
+    def redo_delete(self, locator: tuple[int, int] | list[int]) -> None:
+        """Recovery: tombstone the row if it is not already deleted (idempotent)."""
+        row_id = int(locator[1])
+        if row_id < self._total_rows and row_id not in self._deleted:
+            self._record_tombstone(row_id)
 
     def _iter_column_values(self, col: str) -> Iterator[Any]:
         stream = self._col_streams[col]

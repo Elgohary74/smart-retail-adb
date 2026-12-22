@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -38,6 +39,7 @@ from .query import (
 from .storage.buffer_pool import BufferPool
 from .storage.schema import ColumnSpec, TableSchema
 from .storage.table import StorageTable
+from .txn import Isolation, LockMode, Snapshot, Transaction, TransactionManager
 from .vectorized import DEFAULT_BATCH_SIZE, execute_vectorized_scan, validate_batch_size
 
 
@@ -50,6 +52,8 @@ class SmartRetailDB:
         backend_kind: str = "page",
         encrypt_page=None,
         decrypt_page=None,
+        wal_sync: bool = True,
+        crash_points: set[str] | None = None,
     ):
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
@@ -65,9 +69,15 @@ class SmartRetailDB:
         self.schemas: dict[str, dict[str, Any]] = {}
         self._stats_cache: dict[str, TableStats] = {}
         self.index_manager = IndexManager(self.directory / "index_data")
+        self._latch = threading.RLock()  # serializes storage access between transactions
         self._load_catalog()
         self._open_tables()
         self._load_indexes()
+        try:
+            self.txn = TransactionManager(self, wal_sync=wal_sync, crash_points=crash_points)
+        except Exception:
+            self.pool.abandon()
+            raise
 
     @staticmethod
     def _normal_name(name: str) -> str:
@@ -236,10 +246,12 @@ class SmartRetailDB:
         vectorized: bool = False,
         batch_size: int = DEFAULT_BATCH_SIZE,
         use_index: bool = True,
+        snapshot: Snapshot | None = None,
     ) -> list[dict[str, Any]]:
         if vectorized:
             validate_batch_size(batch_size)
         where = query.where
+        use_mvcc = snapshot is not None and len(self.txn.versions) > 0
         # Fast path 1: single equality lookup via secondary index.
         if (
             use_index
@@ -249,7 +261,14 @@ class SmartRetailDB:
             and self.index_manager.has_index(query.table, where.field)
         ):
             locators = self.index_manager.search(query.table, where.field, where.value) or []
-            return self._fetch_matching_rows(table, locators, where, output_cols)
+            return self._fetch_matching_rows(
+                table,
+                locators,
+                where,
+                output_cols,
+                table_name=query.table,
+                snapshot=snapshot if use_mvcc else None,
+            )
 
         # Fast path 2: single range comparison via secondary index.
         if (
@@ -268,18 +287,27 @@ class SmartRetailDB:
                     f"Cannot compare column {where.field!r} with {where.value!r}"
                 ) from exc
             locators = [loc for _, loc in entries]
-            return self._fetch_matching_rows(table, locators, where, output_cols)
+            return self._fetch_matching_rows(
+                table,
+                locators,
+                where,
+                output_cols,
+                table_name=query.table,
+                snapshot=snapshot if use_mvcc else None,
+            )
 
-        if vectorized:
+        if vectorized and not use_mvcc:
             return execute_vectorized_scan(table, query, output_cols, batch_size=batch_size)
 
-        # Fallback: row-by-row table scan reading only projected and filter columns.
+        # Fallback (and MVCC-filtered scan): row-by-row table scan reading only projected and filter columns.
         read_cols = list(output_cols)
         for col in referenced_columns(where):
             if col not in read_cols:
                 read_cols.append(col)
         results: list[dict[str, Any]] = []
-        for _, record in table.iter_records(columns=read_cols):
+        for loc, record in table.iter_records(columns=read_cols):
+            if use_mvcc and not self.txn.is_visible(query.table, loc, snapshot):  # type: ignore[arg-type]
+                continue
             if evaluate_where(where, record):
                 results.append({col: record[col] for col in output_cols})
         return results
@@ -290,6 +318,9 @@ class SmartRetailDB:
         locators: list[tuple[int, int]],
         where: Comparison,
         output_cols: tuple[str, ...],
+        *,
+        table_name: str | None = None,
+        snapshot: Snapshot | None = None,
     ) -> list[dict[str, Any]]:
         results: list[dict[str, Any]] = []
         seen_locators: set[tuple[int, int]] = set()
@@ -298,10 +329,22 @@ class SmartRetailDB:
             if loc_key in seen_locators:
                 continue
             seen_locators.add(loc_key)
+            if snapshot is not None and table_name is not None:
+                if not self.txn.is_visible(table_name, loc_key, snapshot):
+                    continue
             record = self._safe_get_record(table, loc_key)
             if record is not None and evaluate_where(where, record):
                 results.append({col: record[col] for col in output_cols})
         return results
+
+    def _acquire_read_locks(self, query: SelectQuery, txn: Transaction | None) -> None:
+        if txn is None:
+            return
+        txn._require_active()
+        if txn.isolation is Isolation.SERIALIZABLE:
+            self.txn.acquire_lock(txn, ("table", query.table), LockMode.S)
+            if query.join is not None:
+                self.txn.acquire_lock(txn, ("table", query.join.table), LockMode.S)
 
     def execute(
         self,
@@ -311,22 +354,32 @@ class SmartRetailDB:
         vectorized: bool = False,
         batch_size: int = DEFAULT_BATCH_SIZE,
         join_algorithm: str = "auto",
+        txn: Transaction | None = None,
     ) -> list[dict[str, Any]]:
         query = bind_parameters(parse_select(sql), params)
-        if query.join is not None:
-            _, rows, _ = execute_join(
-                self,
+        self._acquire_read_locks(query, txn)
+        with self._latch:
+            snap = self.txn.snapshot_for(txn)
+            if query.join is not None:
+                _, rows, _ = execute_join(
+                    self,
+                    query,
+                    join_algorithm=join_algorithm,
+                    vectorized=vectorized,
+                    batch_size=batch_size,
+                    snapshot=snap,
+                )
+                return rows
+            table = self._get_table(query.table)
+            output_cols = self._validate_query_columns(table, query)
+            return self._run_select(
+                table,
                 query,
-                join_algorithm=join_algorithm,
+                output_cols,
                 vectorized=vectorized,
                 batch_size=batch_size,
+                snapshot=snap,
             )
-            return rows
-        table = self._get_table(query.table)
-        output_cols = self._validate_query_columns(table, query)
-        return self._run_select(
-            table, query, output_cols, vectorized=vectorized, batch_size=batch_size
-        )
 
     def execute_result(
         self,
@@ -336,33 +389,43 @@ class SmartRetailDB:
         vectorized: bool = False,
         batch_size: int = DEFAULT_BATCH_SIZE,
         join_algorithm: str = "auto",
+        txn: Transaction | None = None,
     ) -> QueryResult:
         query = bind_parameters(parse_select(sql), params)
-        if query.join is not None:
-            output_cols, rows, plan = execute_join(
-                self,
+        self._acquire_read_locks(query, txn)
+        with self._latch:
+            snap = self.txn.snapshot_for(txn)
+            if query.join is not None:
+                output_cols, rows, plan = execute_join(
+                    self,
+                    query,
+                    join_algorithm=join_algorithm,
+                    vectorized=vectorized,
+                    batch_size=batch_size,
+                    snapshot=snap,
+                )
+                return QueryResult(
+                    columns=output_cols,
+                    rows=rows,
+                    table=f"{query.table} JOIN {query.join.table}",
+                    plan=plan,
+                )
+            table = self._get_table(query.table)
+            output_cols = self._validate_query_columns(table, query)
+            rows = self._run_select(
+                table,
                 query,
-                join_algorithm=join_algorithm,
+                output_cols,
                 vectorized=vectorized,
                 batch_size=batch_size,
+                snapshot=snap,
             )
             return QueryResult(
                 columns=output_cols,
                 rows=rows,
-                table=f"{query.table} JOIN {query.join.table}",
-                plan=plan,
+                table=query.table,
+                plan=self._format_plan(table, query, vectorized=vectorized, batch_size=batch_size),
             )
-        table = self._get_table(query.table)
-        output_cols = self._validate_query_columns(table, query)
-        rows = self._run_select(
-            table, query, output_cols, vectorized=vectorized, batch_size=batch_size
-        )
-        return QueryResult(
-            columns=output_cols,
-            rows=rows,
-            table=query.table,
-            plan=self._format_plan(table, query, vectorized=vectorized, batch_size=batch_size),
-        )
 
     def _format_plan(
         self,
@@ -467,6 +530,23 @@ class SmartRetailDB:
             sql, params=params, batch_size=batch_size, force_plan=force_plan
         )
 
+    def begin(self, isolation: Isolation | str = Isolation.REPEATABLE_READ) -> Transaction:
+        """Start a transaction. Use as ``with db.begin() as tx:`` (commit/rollback automatic)."""
+        return self.txn.begin(isolation)
+
+    def checkpoint(self) -> int:
+        """Flush WAL and dirty pages, record a CHECKPOINT, and persist MVCC metadata."""
+        return self.txn.checkpoint()
+
+    def simulate_crash(self) -> None:
+        """Abruptly drop unflushed WAL and dirty buffer pool pages without clean close."""
+        self.txn.abandon()
+        self.pool.abandon()
+
+    def vacuum(self) -> int:
+        """Remove row versions that no running transaction can see; returns the count."""
+        return self.txn.vacuum()
+
     def table(self, name: str) -> Table:
         return Table(self, name)
 
@@ -485,6 +565,7 @@ class SmartRetailDB:
         return self.tables[name]
 
     def close(self) -> None:
+        self.txn.close()
         self.index_manager.close()
         for table in self.tables.values():
             table.close()

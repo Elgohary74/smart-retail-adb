@@ -85,6 +85,12 @@ class StorageTable:
     def delete(self, locator: tuple[int, int] | list[int]) -> None:
         self._layout_impl.delete(locator)
 
+    def redo_insert(self, locator: tuple[int, int] | list[int], record: dict[str, Any]) -> None:
+        self._layout_impl.redo_insert(locator, self.schema.validate_record(record))
+
+    def redo_delete(self, locator: tuple[int, int] | list[int]) -> None:
+        self._layout_impl.redo_delete(locator)
+
     def iter_records(
         self, columns: Sequence[str] | None = None
     ) -> Iterator[tuple[tuple[int, int], dict[str, Any]]]:
