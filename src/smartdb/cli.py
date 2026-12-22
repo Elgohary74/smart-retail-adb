@@ -49,7 +49,9 @@ def _help() -> str:
   CREATE INDEX ON Products (product_id) USING AUTO READS 100 WRITES 10;
   SELECT * FROM Products;
   SELECT * FROM Products WHERE product_id = 1;
+  EXPLAIN SELECT product_id, name FROM Products WHERE product_id = 1;
   :explain SELECT * FROM Products WHERE product_id = 1
+  :explain-tree SELECT * FROM Products WHERE product_id = 1
   :stats
   :help
   :quit
@@ -84,6 +86,18 @@ def main() -> None:
                 continue
             if line.lower() == ":stats":
                 print(db.buffer_stats())
+                continue
+            if line.lower().startswith(":explain-tree "):
+                try:
+                    print(db.explain(line[len(":explain-tree "):], format="tree"))
+                except Exception as exc:
+                    print(f"ERROR: {exc}")
+                continue
+            if line.upper().startswith("EXPLAIN "):
+                try:
+                    print(db.explain(line[len("EXPLAIN "):], format="tree"))
+                except Exception as exc:
+                    print(f"ERROR: {exc}")
                 continue
             if line.lower().startswith(":explain "):
                 try:

@@ -1,4 +1,5 @@
 from .engine import SmartRetailDB
+from .explain import PlanNode, QueryPlan, build_query_plan, format_plan_tree
 from .indexes.bplus_tree import BPlusTree
 from .indexes.lsm_tree import LSMTree
 from .indexes.manager import choose_index_type
@@ -111,6 +112,10 @@ __all__ = [
     "collect_table_stats",
     "collect_database_stats",
     "estimate_selectivity",
+    "PlanNode",
+    "QueryPlan",
+    "build_query_plan",
+    "format_plan_tree",
     "DEFAULT_BATCH_SIZE",
     "RecordBatch",
     "evaluate_batch_expr",
