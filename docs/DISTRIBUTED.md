@@ -1,0 +1,77 @@
+# Distributed SmartDB Architecture (Milestone 5)
+
+This document explains the distributed database layer added in Milestone 5. All components are built with the Python standard library only and reuse the existing `SmartRetailDB` storage, query, and transaction engine on every node.
+
+## 1. Architecture & Node Roles
+
+```mermaid
+flowchart LR
+    Client["Client / Coordinator"] -->|RPCMessage JSON| Transport["Transport (InMemory / HTTP)"]
+    Transport --> N1["DatabaseNode (node-1)\nSmartRetailDB"]
+    Transport --> N2["DatabaseNode (node-2)\nSmartRetailDB"]
+    Transport --> N3["DatabaseNode (node-3)\nSmartRetailDB"]
+```
+
+- **Storage node (`DatabaseNode`)**: Owns one local `SmartRetailDB` directory (`catalog.json`, `tables/`, `indexes/`, `wal/`). Exposes storage actions (`ping`, `status`, `create_table`, `insert`, `scan`, `update`, `delete`) and lets later modules register Raft, 2PC, and vector RPC handlers via `register_handler()`.
+- **Cluster membership (`ClusterConfig`, `NodeConfig`)**: Static list of nodes with unique `node_id`, `host`, `port`, `data_dir`, and `role`.
+- **Transport (`Transport`)**:
+  - `InMemoryTransport`: Fast deterministic transport for unit tests, with fault injection (`stop_node`, `start_node`, `partition`, `heal`).
+  - `HttpNodeServer` + `HttpTransport`: Real localhost JSON-over-HTTP (`POST /rpc`) using stdlib `http.server.ThreadingHTTPServer` and `urllib.request`.
+
+## 2. Message Formats & Error Handling
+
+Every request is an `RPCMessage`:
+
+```json
+{
+  "action": "insert",
+  "payload": {"table": "Products", "record": {"product_id": 1, "name": "Milk"}},
+  "sender": "client",
+  "request_id": "a1b2c3d4e5f6"
+}
+```
+
+Every response is an `RPCResponse`:
+
+```json
+{"ok": true, "data": {"locator": [0, 0]}, "error": null, "error_type": null}
+```
+
+Controlled exceptions (all inherit from `SmartDBError`):
+- `DistributedError`: Base class for distributed failures.
+- `NodeUnavailableError`: Node is stopped, unknown, unreachable, or partitioned.
+- `ShardNotFoundError`: Missing shard key, unknown table shard mapping, or invalid shard id.
+- `NotLeaderError`: Write sent to a non-leader Raft node (carries `leader_id` if known).
+- `DistributedTxnError`: Distributed transaction failure or unresolved state.
+
+## 3. Lifecycle & Recovery
+
+- `node.start()`: Creates `data_dir` if missing and opens `SmartRetailDB(data_dir)` (running M4 WAL recovery automatically).
+- `node.stop()`: Marks the node offline and closes `SmartRetailDB`; subsequent RPCs fail with `NodeUnavailableError`.
+- `node.restart()`: Cleanly stops and reopens `SmartRetailDB` from disk.
+
+## 4. Local Multi-Node Development Setup
+
+```python
+from pathlib import Path
+from smartdb.distributed import DatabaseNode, HttpNodeServer, HttpTransport, NodeConfig, RPCMessage
+
+nodes, servers, transport = [], [], HttpTransport()
+for i in range(1, 4):
+    cfg = NodeConfig(node_id=f"node-{i}", host="127.0.0.1", port=0, data_dir=Path(f"/tmp/smartdb_node_{i}"))
+    node = DatabaseNode(cfg)
+    node.start()
+    server = HttpNodeServer(node, host="127.0.0.1", port=0)
+    server.start()
+    transport.register(node.node_id, server.address)
+    nodes.append(node)
+    servers.append(server)
+
+print(transport.send("node-1", RPCMessage("ping")).data)
+```
+
+## 5. Design Decisions & Trade-offs
+
+- **Reuse `SmartRetailDB`**: Keeps each node self-contained with the custom page engine, indexes, and WAL recovery instead of building a second storage engine.
+- **Static membership**: Simpler for an undergraduate project; dynamic cluster reconfiguration is out of scope.
+- **Two transports behind one interface**: Tests run in milliseconds with `InMemoryTransport`, while `HttpNodeServer`/`HttpTransport` verify real network serialization over localhost.
