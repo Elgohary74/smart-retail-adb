@@ -1,0 +1,278 @@
+"""Transaction manager: BEGIN / COMMIT / ROLLBACK, write sets and MVCC visibility."""
+from __future__ import annotations
+
+import enum
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
+
+from ..interfaces import RecordNotFoundError, ValidationError
+from ..query import bind_parameters, evaluate_where, parse_select
+from .errors import TransactionStateError, WriteConflictError
+from .versions import Snapshot, VersionStore
+
+if TYPE_CHECKING:  # pragma: no cover
+    from ..engine import SmartRetailDB
+
+Locator = tuple[int, int]
+
+
+class Isolation(str, enum.Enum):
+    READ_COMMITTED = "READ COMMITTED"
+    REPEATABLE_READ = "REPEATABLE READ"
+    SERIALIZABLE = "SERIALIZABLE"
+
+    @classmethod
+    def parse(cls, value: "Isolation | str") -> "Isolation":
+        if isinstance(value, Isolation):
+            return value
+        normalized = str(value).upper().replace("_", " ").strip()
+        for level in cls:
+            if level.value == normalized:
+                return level
+        raise ValidationError(f"Unknown isolation level {value!r}")
+
+
+class TxnState(str, enum.Enum):
+    ACTIVE = "ACTIVE"
+    COMMITTED = "COMMITTED"
+    ABORTED = "ABORTED"
+
+
+class Transaction:
+    """One unit of work. Use it from a single thread.
+
+    State machine::
+
+        ACTIVE --commit()--> COMMITTED
+        ACTIVE --rollback()/error--> ABORTED
+    """
+
+    def __init__(self, manager: "TransactionManager", xid: int, isolation: Isolation):
+        self.manager = manager
+        self.xid = xid
+        self.isolation = isolation
+        self.state = TxnState.ACTIVE
+        # Undo information, newest last: ("insert"|"delete", table, locator).
+        self.write_set: list[tuple[str, str, Locator]] = []
+        self.snapshot: Snapshot = manager.take_snapshot(xid)
+
+    # -- helpers -----------------------------------------------------------
+    def _require_active(self) -> None:
+        if self.state is not TxnState.ACTIVE:
+            raise TransactionStateError(f"Transaction {self.xid} is {self.state.value}")
+
+    def _statement_snapshot(self) -> Snapshot:
+        """READ COMMITTED refreshes its snapshot for every statement."""
+        if self.isolation is Isolation.READ_COMMITTED:
+            self.snapshot = self.manager.take_snapshot(self.xid)
+        return self.snapshot
+
+    def _guard(self):
+        """Run a statement; any failure other than a user error keeps the txn open."""
+        return self.manager.db._latch
+
+    # -- reads -------------------------------------------------------------
+    def get(self, table: str, locator: Locator) -> dict[str, Any]:
+        self._require_active()
+        with self._guard():
+            snap = self._statement_snapshot()
+            loc = (int(locator[0]), int(locator[1]))
+            record = self.manager.visible_record(table, loc, snap)
+            if record is None:
+                raise RecordNotFoundError(f"Record {loc} is not visible in table {table!r}")
+            return record
+
+    def find(
+        self,
+        table: str,
+        where: str | None = None,
+        params: Sequence[Any] | Mapping[str, Any] | None = None,
+    ) -> list[tuple[Locator, dict[str, Any]]]:
+        """Return ``[(locator, record)]`` of rows visible to this transaction."""
+        self._require_active()
+        with self._guard():
+            snap = self._statement_snapshot()
+            return self.manager.visible_rows(table, where, params, snap)
+
+    def scan(self, table: str) -> list[dict[str, Any]]:
+        return [record for _, record in self.find(table)]
+
+    # -- writes ------------------------------------------------------------
+    def insert(self, table: str, record: dict[str, Any]) -> Locator:
+        self._require_active()
+        with self._guard():
+            return self.manager.write_insert(self, table, record)
+
+    def delete(self, table: str, locator: Locator) -> None:
+        self._require_active()
+        with self._guard():
+            self.manager.write_delete(self, table, (int(locator[0]), int(locator[1])))
+
+    def update(self, table: str, locator: Locator, record: dict[str, Any]) -> Locator:
+        """Replace a row: the old version is closed and a new version is inserted."""
+        self._require_active()
+        with self._guard():
+            loc = (int(locator[0]), int(locator[1]))
+            self.manager.write_delete(self, table, loc)
+            return self.manager.write_insert(self, table, record)
+
+    def update_where(
+        self,
+        table: str,
+        where: str | None,
+        params: Sequence[Any] | Mapping[str, Any] | None,
+        changes: dict[str, Any],
+    ) -> int:
+        """Apply ``changes`` to every visible row matching ``where``; returns the row count."""
+        rows = self.find(table, where, params)
+        for locator, record in rows:
+            self.update(table, locator, {**record, **changes})
+        return len(rows)
+
+    def delete_where(
+        self, table: str, where: str | None, params: Sequence[Any] | Mapping[str, Any] | None = None
+    ) -> int:
+        rows = self.find(table, where, params)
+        for locator, _ in rows:
+            self.delete(table, locator)
+        return len(rows)
+
+    # -- end of transaction ---------------------------------------------------
+    def commit(self) -> None:
+        self._require_active()
+        with self._guard():
+            self.manager.finish_commit(self)
+
+    def rollback(self) -> None:
+        if self.state is TxnState.ABORTED:
+            return
+        self._require_active()
+        with self._guard():
+            self.manager.finish_rollback(self)
+
+    def __enter__(self) -> "Transaction":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        if self.state is not TxnState.ACTIVE:
+            return
+        if exc_type is None:
+            self.commit()
+        else:
+            self.rollback()
+
+
+class TransactionManager:
+    """Owns transaction ids, version metadata and the active-transaction table."""
+
+    def __init__(self, db: "SmartRetailDB"):
+        self.db = db
+        self.versions = VersionStore()
+        self.next_xid = 1
+        self.commit_seq = 0  # number of commits so far
+        self.commit_order: dict[int, int] = {}  # xid -> commit sequence number
+        self.active: dict[int, Transaction] = {}
+
+    # -- lifecycle -----------------------------------------------------------
+    def begin(self, isolation: Isolation | str = Isolation.REPEATABLE_READ) -> Transaction:
+        level = Isolation.parse(isolation)
+        with self.db._latch:
+            xid = self.next_xid
+            self.next_xid += 1
+            txn = Transaction(self, xid, level)
+            self.active[xid] = txn
+            return txn
+
+    def take_snapshot(self, xid: int) -> Snapshot:
+        return Snapshot(seq=self.commit_seq, xid=xid)
+
+    def finish_commit(self, txn: Transaction) -> None:
+        self.commit_seq += 1
+        self.commit_order[txn.xid] = self.commit_seq
+        self.active.pop(txn.xid, None)
+        txn.state = TxnState.COMMITTED
+        txn.write_set.clear()
+
+    def finish_rollback(self, txn: Transaction) -> None:
+        """Undo the write set newest-first so the logical state is restored."""
+        for kind, table, locator in reversed(txn.write_set):
+            self.undo_operation(kind, table, locator)
+        txn.write_set.clear()
+        self.active.pop(txn.xid, None)
+        txn.state = TxnState.ABORTED
+
+    def undo_operation(self, kind: str, table: str, locator: Locator) -> None:
+        if kind == "insert":
+            self.versions.remove(table, locator)
+            try:
+                self.db.delete(table, locator)  # also removes index entries
+            except RecordNotFoundError:
+                pass
+        else:  # "delete" -> reopen the old version
+            self.versions.clear_xmax(table, locator)
+
+    def close(self) -> None:
+        for txn in list(self.active.values()):
+            txn.rollback()
+
+    # -- visibility ----------------------------------------------------------
+    def _xid_visible(self, snap: Snapshot, xid: int) -> bool:
+        """Is the effect of transaction ``xid`` visible under ``snap``?"""
+        if xid == 0 or xid == snap.xid:
+            return True
+        if xid in self.active:
+            return False  # uncommitted: no dirty reads
+        return self.commit_order.get(xid, 0) <= snap.seq
+
+    def is_visible(self, table: str, locator: Locator, snap: Snapshot) -> bool:
+        xmin, xmax = self.versions.get(table, locator)
+        if not self._xid_visible(snap, xmin):
+            return False
+        return not (xmax and self._xid_visible(snap, xmax))
+
+    def visible_record(self, table: str, locator: Locator, snap: Snapshot) -> dict[str, Any] | None:
+        if not self.is_visible(table, locator, snap):
+            return None
+        try:
+            return self.db.tables[table].get_record(locator)
+        except (KeyError, IndexError):
+            return None
+
+    def visible_rows(
+        self,
+        table: str,
+        where: str | None,
+        params: Sequence[Any] | Mapping[str, Any] | None,
+        snap: Snapshot,
+    ) -> list[tuple[Locator, dict[str, Any]]]:
+        storage = self.db._get_table(self.db._normal_name(table))
+        expr = None
+        if where is not None:
+            query = bind_parameters(parse_select(f"SELECT * FROM {table} WHERE {where}"), params)
+            expr = query.where
+            self.db._validate_query_columns(storage, query)
+        rows = []
+        for locator, record in storage.iter_records():
+            if self.is_visible(table, locator, snap) and evaluate_where(expr, record):
+                rows.append((locator, record))
+        return rows
+
+    # -- writes --------------------------------------------------------------
+    def write_insert(self, txn: Transaction, table: str, record: dict[str, Any]) -> Locator:
+        self.db._get_table(self.db._normal_name(table))
+        locator = self.db.insert(table, record)  # validates, writes page + indexes
+        self.versions.add_insert(table, locator, txn.xid)
+        txn.write_set.append(("insert", table, locator))
+        return locator
+
+    def write_delete(self, txn: Transaction, table: str, locator: Locator) -> None:
+        self.db._get_table(self.db._normal_name(table))
+        snap = txn.snapshot if txn.isolation is not Isolation.READ_COMMITTED else self.take_snapshot(txn.xid)
+        if self.visible_record(table, locator, snap) is None:
+            raise RecordNotFoundError(f"Record {locator} is not visible in table {table!r}")
+        _, xmax = self.versions.get(table, locator)
+        if xmax and xmax != txn.xid:
+            raise WriteConflictError(
+                f"Row {locator} of {table!r} was changed by transaction {xmax}"
+            )
+        self.versions.set_xmax(table, locator, txn.xid)
+        txn.write_set.append(("delete", table, locator))

@@ -789,3 +789,11 @@ Both `catalog.json` and `indexes.json`, as well as LSM run flushes, are written 
 
 - **Implemented:** Storage Engine (M1), Indexing (M2), and Query Engine & Optimization (M3 Issues #2–#8: Interfaces, ORM API, SQL-like `SELECT` & Filtering, Vectorized Execution, `INNER JOIN` Algorithms, Cost-Based Optimizer, `EXPLAIN` Visualization, and TPC-H Subset Benchmarks).
 - **Planned in M4–M5:** Transactions, MVCC, WAL, crash recovery, locking, isolation levels (M4); distributed nodes, sharding, replication/Raft, distributed transactions, vector search (M5).
+
+---
+
+## 9. M4 — Transactions & Recovery
+
+Full design, isolation matrix and recovery procedure: [TRANSACTIONS.md](TRANSACTIONS.md). Source lives in `src/smartdb/txn/` (`errors.py`, `versions.py` = MVCC version metadata + snapshots, `manager.py` = `Transaction` / `TransactionManager`).
+
+- **Issue #9 (lifecycle):** `db.begin()` returns a `Transaction` (ACTIVE -> COMMITTED / ABORTED). Writes append to a per-transaction write set; rollback undoes it newest-first. Rows get `xmin`/`xmax` metadata kept in `VersionStore` so uncommitted data is invisible to other transactions.

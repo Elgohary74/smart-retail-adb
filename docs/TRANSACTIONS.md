@@ -1,0 +1,55 @@
+# M4 — Transactions & Recovery
+
+This document is built up issue by issue (#9–#13). Sections are marked with the issue that introduced them.
+
+## 1. Transaction lifecycle (issue #9)
+
+```python
+with db.begin("REPEATABLE READ") as tx:          # BEGIN
+    tx.insert("Orders", {...})
+    rows = tx.find("Inventory", "sku = ?", [7])  # [(locator, record)]
+    tx.update_where("Inventory", "sku = ?", [7], {"qty": rows[0][1]["qty"] - 1})
+# leaving the block commits; an exception rolls everything back
+```
+
+| Call | Meaning |
+| --- | --- |
+| `db.begin(isolation)` | start a transaction, returns a `Transaction` |
+| `tx.insert / update / delete` | change one row (by locator) |
+| `tx.update_where / delete_where` | change all visible rows matching a `WHERE` string |
+| `tx.find / get / scan` | read rows visible to this transaction |
+| `tx.commit()` / `tx.rollback()` | end the transaction |
+
+### State machine
+
+```mermaid
+stateDiagram-v2
+    [*] --> ACTIVE: begin()
+    ACTIVE --> COMMITTED: commit()
+    ACTIVE --> ABORTED: rollback() / exception / deadlock victim
+    COMMITTED --> [*]
+    ABORTED --> [*]
+```
+
+Any call on a finished transaction raises `TransactionStateError` (calling `rollback()` twice is allowed and does nothing).
+
+### Atomicity
+
+Each transaction keeps a **write set** of `("insert"|"delete", table, locator)`. Rollback undoes it newest-first:
+
+* undo of an insert physically deletes the new row version (and its index entries);
+* undo of a delete re-opens the old version (clears `xmax`).
+
+An UPDATE is a delete of the old version plus an insert of a new version, so rollback of an update needs no special case. An error inside one statement (for example a type error) leaves the transaction open and usable; the caller decides whether to roll back.
+
+### Durability
+
+Until the write-ahead log is added (issue #10, section 3) a commit is only durable after the buffer pool is flushed (`db.close()`).
+
+## 2. MVCC and visibility (issue #9 data model, completed in #10)
+
+Every physical row is a *version* with `xmin` (creating transaction) and `xmax` (deleting transaction, 0 = none). Rows without metadata are *base rows* (`xmin = xmax = 0`) and are visible to everyone.
+
+A snapshot is `(seq, xid)`: `seq` is the number of commits when it was taken. A transaction's effect (`x`) is visible to a snapshot when `x` is 0 or the owner itself, or `x` is not active and committed with sequence number `<= seq`. A version is visible when its `xmin` effect is visible and its `xmax` effect is **not**.
+
+Because uncommitted transactions are never visible, **dirty reads are impossible at every level**.

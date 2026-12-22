@@ -403,3 +403,14 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 4. **If indexed:** calls `index_manager.search(...)` → B+ Tree or LSM returns matching `(page_id, slot_id)` locators → `StorageTable.get_record(locator)` fetches each row through `BufferPool` → re-checks filters → projects `["name"]`.
 5. **If not indexed:** calls `StorageTable.iter_records(columns=["name", "product_id"])` (in `ColumnLayout`, only those two column files are read!) → filters rows → projects `["name"]`.
 6. **Returns** `QueryResult(columns=("name",), rows=[...], table="Products", plan="...")`.
+
+---
+
+## 10. Layer 6 (M4): Transactions
+
+A *transaction* groups several changes so they all happen or none do. Read [TRANSACTIONS.md](TRANSACTIONS.md) for the full story.
+
+- `with db.begin() as tx:` starts a transaction; leaving the block commits, an exception rolls back.
+- Each transaction remembers what it did (its **write set**). Rollback just undoes those steps in reverse order.
+- We never overwrite a row. An update closes the old *version* (sets `xmax`) and adds a new one (`xmin`). Other transactions look at the ids to decide which version they may see. That is MVCC.
+- Tests: `tests/test_txn_lifecycle.py`.

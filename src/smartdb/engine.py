@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -38,6 +39,7 @@ from .query import (
 from .storage.buffer_pool import BufferPool
 from .storage.schema import ColumnSpec, TableSchema
 from .storage.table import StorageTable
+from .txn import Isolation, Transaction, TransactionManager
 from .vectorized import DEFAULT_BATCH_SIZE, execute_vectorized_scan, validate_batch_size
 
 
@@ -65,9 +67,11 @@ class SmartRetailDB:
         self.schemas: dict[str, dict[str, Any]] = {}
         self._stats_cache: dict[str, TableStats] = {}
         self.index_manager = IndexManager(self.directory / "index_data")
+        self._latch = threading.RLock()  # serializes storage access between transactions
         self._load_catalog()
         self._open_tables()
         self._load_indexes()
+        self.txn = TransactionManager(self)
 
     @staticmethod
     def _normal_name(name: str) -> str:
@@ -467,6 +471,10 @@ class SmartRetailDB:
             sql, params=params, batch_size=batch_size, force_plan=force_plan
         )
 
+    def begin(self, isolation: Isolation | str = Isolation.REPEATABLE_READ) -> Transaction:
+        """Start a transaction. Use as ``with db.begin() as tx:`` (commit/rollback automatic)."""
+        return self.txn.begin(isolation)
+
     def table(self, name: str) -> Table:
         return Table(self, name)
 
@@ -485,6 +493,7 @@ class SmartRetailDB:
         return self.tables[name]
 
     def close(self) -> None:
+        self.txn.close()
         self.index_manager.close()
         for table in self.tables.values():
             table.close()
