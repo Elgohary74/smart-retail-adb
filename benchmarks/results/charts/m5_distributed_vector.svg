@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="312" viewBox="0 0 900 312">
+<style>text{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;fill:#0f172a}</style>
+<rect width="900" height="312" fill="#ffffff"/>
+<text x="24" y="34" font-size="18" font-weight="700">M5 Distributed Vector Search: Latency &amp; Throughput (N=600, k=10)</text>
+<text x="24" y="54" font-size="12" fill="#475569">Median wall-clock latency (ms) over 5 measured repeats after 1 warm-up (lower is faster)</text>
+<line x1="252.0" y1="68" x2="252.0" y2="266" stroke="#e2e8f0"/>
+<text x="252.0" y="284" font-size="11" fill="#64748b" text-anchor="middle">0.0</text>
+<line x1="362.0" y1="68" x2="362.0" y2="266" stroke="#e2e8f0"/>
+<text x="362.0" y="284" font-size="11" fill="#64748b" text-anchor="middle">1.6</text>
+<line x1="472.0" y1="68" x2="472.0" y2="266" stroke="#e2e8f0"/>
+<text x="472.0" y="284" font-size="11" fill="#64748b" text-anchor="middle">3.2</text>
+<line x1="582.0" y1="68" x2="582.0" y2="266" stroke="#e2e8f0"/>
+<text x="582.0" y="284" font-size="11" fill="#64748b" text-anchor="middle">4.8</text>
+<line x1="692.0" y1="68" x2="692.0" y2="266" stroke="#e2e8f0"/>
+<text x="692.0" y="284" font-size="11" fill="#64748b" text-anchor="middle">6.4</text>
+<text x="472.0" y="302" font-size="12" fill="#334155" text-anchor="middle">Median latency (ms)</text>
+<text x="240" y="92" font-size="12" text-anchor="end">1 node(s) / cosine</text>
+<rect x="252" y="79" width="440.0" height="18" rx="3" fill="#2563eb"/>
+<text x="698.0" y="92" font-size="11" fill="#334155">6.38 ms (159.1 QPS, OK)</text>
+<text x="240" y="124" font-size="12" text-anchor="end">1 node(s) / euclidean</text>
+<rect x="252" y="111" width="405.1" height="18" rx="3" fill="#16a34a"/>
+<text x="663.1" y="124" font-size="11" fill="#334155">5.87 ms (166.2 QPS, OK)</text>
+<text x="240" y="156" font-size="12" text-anchor="end">2 node(s) / cosine</text>
+<rect x="252" y="143" width="439.8" height="18" rx="3" fill="#2563eb"/>
+<text x="697.8" y="156" font-size="11" fill="#334155">6.38 ms (157.9 QPS, OK)</text>
+<text x="240" y="188" font-size="12" text-anchor="end">2 node(s) / euclidean</text>
+<rect x="252" y="175" width="392.2" height="18" rx="3" fill="#16a34a"/>
+<text x="650.2" y="188" font-size="11" fill="#334155">5.69 ms (176.1 QPS, OK)</text>
+<text x="240" y="220" font-size="12" text-anchor="end">4 node(s) / cosine</text>
+<rect x="252" y="207" width="372.7" height="18" rx="3" fill="#2563eb"/>
+<text x="630.7" y="220" font-size="11" fill="#334155">5.40 ms (184.6 QPS, OK)</text>
+<text x="240" y="252" font-size="12" text-anchor="end">4 node(s) / euclidean</text>
+<rect x="252" y="239" width="353.8" height="18" rx="3" fill="#16a34a"/>
+<text x="611.8" y="252" font-size="11" fill="#334155">5.13 ms (194.9 QPS, OK)</text>
+</svg>

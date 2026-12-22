@@ -38,6 +38,15 @@
 - [x] Issue #13: `READ COMMITTED`, `REPEATABLE READ`, `SERIALIZABLE` (write-skew prevention), `SELECT`/`JOIN`/index integration & retail order+inventory demo (`tests/test_isolation_integration.py`, `workloads/retail_order_txn.py`)
 - [x] M4 benchmarks (concurrency, WAL overhead, ARIES recovery with/without checkpoint) in `benchmarks/results/m4_txn.csv` and `benchmarks/results/charts/m4_txn_recovery.svg`
 
+## M5 — Distributed Database & Vector Search
+- [x] Issue #14: Distributed architecture, `DatabaseNode`, `ClusterConfig`, `RPCMessage`/`RPCResponse`, `InMemoryTransport` & localhost `HttpNodeServer`/`HttpTransport` (`tests/test_distributed_arch.py`)
+- [x] Issue #15: Deterministic SHA-256 `ShardRouter` and `ShardedCluster` routing CRUD and scans (`tests/test_sharding.py`)
+- [x] Issue #16: Raft leader election, term tracking, quorum log replication, failover & restart catch-up (`tests/test_raft.py`)
+- [x] Issue #17: Fixed-dimensional `VectorStore` in `SmartRetailDB`, exact top-k `cosine`/`euclidean`, validation, zero-vector & tie-breaking rules, benchmark (`tests/test_vector_search.py`, `benchmarks/results/m5_vector.csv`)
+- [x] Issue #18: Two-Phase Commit (`TwoPhaseCommitCoordinator`, `TwoPhaseParticipant`), persistent logs, crash injection & recovery (`tests/test_distributed_txn.py`)
+- [x] Issue #19: `DistributedVectorStore`, `merge_top_k()` dedup/ties, strict vs partial shard failure modes, distributed benchmark & docs (`tests/test_distributed_vector.py`, `benchmarks/results/m5_distributed_vector.csv`, `docs/DISTRIBUTED.md`)
+- [x] M5 evidence package: sharding/Raft/failover/2PC/recovery benchmark (`benchmarks/benchmark_distributed.py` → `m5_distributed.csv`), `correctness_ok` assertions in all M5 CSVs, labeled SVG charts (`benchmarks/results/charts/m5_*.svg`), results analysis in `docs/DISTRIBUTED.md`, and end-to-end demo (`workloads/retail_distributed_demo.py`)
+
 ## Declared scope\n- No `GROUP BY`/aggregates/`ORDER BY`; TPC-H subset = scan/filter/join cores of Q1, Q3, Q6, Q12, Q19 (see README).\n\n## Before formal submission
 - [x] Record OS, Python version, machine specs, seed, commands, and repeated-run mean/median/p95/stdev for M3 (`benchmarks/results/m3_environment.json`)
 - [x] Include actual output tables and labeled SVG charts (`benchmarks/results/charts/*.svg`); never invent benchmark measurements

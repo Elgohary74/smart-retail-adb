@@ -14,8 +14,9 @@ Everything — persistent page files, buffer pool, row/column layouts, B+ Tree &
 | **M2 — Advanced Indexing** | ✅ Done | In-memory `BPlusTree`, disk-persisted `LSMTree` (memtable, JSONL runs, tombstones, compaction), workload-based `auto` selection, `LocalObjectStore`, `TransformingBackend` hooks |
 | **M3 — Query Processing** | ✅ Done | `@runtime_checkable` protocols & lightweight ORM (`Table`, `Record`, `QueryResult`), recursive-descent `SELECT` parser with `?`/`:name` parameters & 3-valued `NULL` logic, vectorized `RecordBatch` scans & vectorized hash join, `INNER JOIN` (`nested_loop`, `hash`, `index_nested_loop`), cost-based optimizer, ASCII/JSON `EXPLAIN` trees, 5-query TPC-H subset, warm-up + 5-repeat benchmarks & SVG charts |
 | **M4 — Transactions & Recovery** | ✅ Done | ACID transaction lifecycle (`db.begin()`, `commit()`, `rollback()`), MVCC snapshots (`xmin`/`xmax`, `vacuum()`), `READ COMMITTED` / `REPEATABLE READ` / `SERIALIZABLE` (Strict 2PL table locks preventing write skew), CRC32 `WriteAheadLog` + `BufferPool` WAL hook, checkpoints & 3-phase ARIES recovery (Analysis/Redo/Undo with CLRs), `LockManager` (`S`/`X` locks + wait-for-graph deadlock detection), transactional `SELECT`/`JOIN` integration, crash-recovery demo & M4 benchmarks |
+| **M5 — Distributed Layer & Vector Search** | ✅ Done | `DatabaseNode` + `InMemoryTransport`/localhost HTTP RPC, deterministic SHA-256 `ShardRouter` & `ShardedCluster`, educational `RaftNode` (leader election, quorum replication, failover, restart catch-up), `TwoPhaseCommitCoordinator` + `TwoPhaseParticipant` (persistent logs, crash recovery), exact top-k `VectorStore` & `DistributedVectorStore` (`cosine`/`euclidean`, dedup, partial-result mode), retail distributed demo & M5 benchmarks + SVG charts |
 
-> **Documentation:** See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for architecture diagrams, interfaces, cost formulas, and unsupported TPC-H features, and [docs/STUDENTS.md](docs/STUDENTS.md) for a step-by-step student guide.
+> **Documentation:** See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for architecture diagrams and interfaces, [docs/TRANSACTIONS.md](docs/TRANSACTIONS.md) for M4, [docs/DISTRIBUTED.md](docs/DISTRIBUTED.md) for M5 design & benchmark analysis, and [docs/STUDENTS.md](docs/STUDENTS.md) for a step-by-step student guide.
 
 ---
 
@@ -134,7 +135,7 @@ Optional flags: `--layout {row,column}` and (for retail data) `--backend {page,o
 
 ## Testing
 
-Run the full `unittest` suite (**67 tests**):
+Run the full `unittest` suite (**127 tests**):
 
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s tests -v
@@ -153,6 +154,12 @@ PYTHONPATH=src python3 -m unittest discover -s tests -v
 | [tests/test_explain.py](tests/test_explain.py) | ASCII/JSON plan trees, reproducibility, file export, read-only rejection of DML/DDL |
 | [tests/test_tpch.py](tests/test_tpch.py) | Deterministic TPC-H generator and reference verification across all 5 queries & all plans |
 | [tests/test_workload.py](tests/test_workload.py) | 5-table retail dataset generator integrity and incremental append |
+| [tests/test_distributed_arch.py](tests/test_distributed_arch.py) | Node lifecycle, persistence, `InMemoryTransport` partitions, localhost HTTP RPC & M5 demo smoke test |
+| [tests/test_sharding.py](tests/test_sharding.py) | Deterministic SHA-256 shard placement, routing, missing keys & unavailable shard errors |
+| [tests/test_raft.py](tests/test_raft.py) | Raft leader election, quorum log replication, failover & restarted follower catch-up |
+| [tests/test_distributed_txn.py](tests/test_distributed_txn.py) | 2PC multi-shard commit, abort/unreachable rollback, coordinator crash recovery & participant restart |
+| [tests/test_vector_search.py](tests/test_vector_search.py) | Exact top-k `VectorStore` persistence, validation, zero vectors, ties & `full_scan_reference` check |
+| [tests/test_distributed_vector.py](tests/test_distributed_vector.py) | Multi-shard exact top-k equivalence, `merge_top_k` dedup/ties & strict vs partial shard failure |
 
 ---
 
@@ -169,10 +176,14 @@ All M3 benchmarks follow the reproducible protocol: **1 warm-up pass + 5 measure
 | **M3** | `benchmarks/benchmark_optimizer.py` | [benchmarks/results/m3_optimizer.csv](benchmarks/results/m3_optimizer.csv) | `PYTHONPATH=src python3 benchmarks/benchmark_optimizer.py --repeats 5 --seed 42` |
 | **M3** | `benchmarks/benchmark_tpch.py` | [benchmarks/results/m3_tpch.csv](benchmarks/results/m3_tpch.csv) | `PYTHONPATH=src python3 benchmarks/benchmark_tpch.py --customers 200 --orders 600 --parts 200 --lineitems-per-order 3 --seed 42 --repeats 5` |
 | **M4** | `benchmarks/benchmark_txn.py` | [benchmarks/results/m4_txn.csv](benchmarks/results/m4_txn.csv) | `PYTHONPATH=src python3 benchmarks/benchmark_txn.py --orders 80 --wal-txns 100 --repeats 5 --seed 42` |
+| **M5** | `benchmarks/benchmark_distributed.py` | [benchmarks/results/m5_distributed.csv](benchmarks/results/m5_distributed.csv) | `PYTHONPATH=src:. python3 benchmarks/benchmark_distributed.py` |
+| **M5** | `benchmarks/benchmark_vector.py` | [benchmarks/results/m5_vector.csv](benchmarks/results/m5_vector.csv) | `PYTHONPATH=src:. python3 benchmarks/benchmark_vector.py` |
+| **M5** | `benchmarks/benchmark_distributed_vector.py` | [benchmarks/results/m5_distributed_vector.csv](benchmarks/results/m5_distributed_vector.csv) | `PYTHONPATH=src:. python3 benchmarks/benchmark_distributed_vector.py` |
 
-Run the M4 retail crash-recovery demo:
+Run the M4 retail crash-recovery demo and M5 distributed demo:
 ```bash
 PYTHONPATH=src python3 workloads/retail_order_txn.py
+PYTHONPATH=src python3 workloads/retail_distributed_demo.py
 ```
 
 ### Declared scope and known limits (M1–M3)
@@ -191,6 +202,9 @@ PYTHONPATH=src python3 benchmarks/generate_m3_charts.py
 * [m3_optimizer_latency.svg](benchmarks/results/charts/m3_optimizer_latency.svg)
 * [m3_tpch_latency.svg](benchmarks/results/charts/m3_tpch_latency.svg)
 * [m4_txn_recovery.svg](benchmarks/results/charts/m4_txn_recovery.svg)
+* [m5_distributed_latency.svg](benchmarks/results/charts/m5_distributed_latency.svg)
+* [m5_vector_latency.svg](benchmarks/results/charts/m5_vector_latency.svg)
+* [m5_distributed_vector.svg](benchmarks/results/charts/m5_distributed_vector.svg)
 
 ---
 
@@ -209,12 +223,17 @@ smart-retail-adb/
 │   ├── joins.py             # nested_loop, hash, and index_nested_loop INNER JOIN
 │   ├── optimizer.py         # Stats, selectivity, cost model, plan selection
 │   ├── explain.py           # PlanNode, QueryPlan, ASCII tree & JSON export
+│   ├── vector.py            # Fixed-dimensional VectorStore & exact top-k search
 │   ├── storage/             # PageFile, LocalObjectStore, TransformingBackend, BufferPool, schemas, layouts
-│   └── indexes/             # BPlusTree, LSMTree, IndexManager & auto selection
-├── workloads/               # Synthetic retail and TPC-H subset generators
-├── benchmarks/              # M1–M3 benchmark scripts, metrics helper, results/ & SVG charts/
-├── tests/                   # Automated unittest suite (67 tests)
+│   ├── indexes/             # BPlusTree, LSMTree, IndexManager & auto selection
+│   ├── txn/                 # MVCC, Strict 2PL LockManager, CRC32 WAL & ARIES recovery
+│   └── distributed/         # DatabaseNode, RPC transports, ShardRouter, Raft, 2PC, DistributedVectorStore
+├── workloads/               # Synthetic retail, TPC-H subset, M4 txn & M5 distributed demos
+├── benchmarks/              # M1–M5 benchmark scripts, metrics helper, results/ & SVG charts/
+├── tests/                   # Automated unittest suite (127 tests)
 └── docs/
     ├── ARCHITECTURE.md      # Authoritative architecture, interfaces, grammar & diagrams
+    ├── TRANSACTIONS.md      # M4 transactions, MVCC, locking & ARIES recovery guide
+    ├── DISTRIBUTED.md       # M5 distributed architecture, Raft, 2PC, vector search & benchmark analysis
     └── STUDENTS.md          # Undergraduate-friendly walkthrough of every module
 ```

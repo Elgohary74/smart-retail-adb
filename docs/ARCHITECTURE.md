@@ -787,8 +787,8 @@ Both `catalog.json` and `indexes.json`, as well as LSM run flushes, are written 
 
 ## 8. Current Scope & Remaining Milestones
 
-- **Implemented:** Storage Engine (M1), Indexing (M2), and Query Engine & Optimization (M3 Issues #2–#8: Interfaces, ORM API, SQL-like `SELECT` & Filtering, Vectorized Execution, `INNER JOIN` Algorithms, Cost-Based Optimizer, `EXPLAIN` Visualization, and TPC-H Subset Benchmarks).
-- **Planned in M4–M5:** Transactions, MVCC, WAL, crash recovery, locking, isolation levels (M4); distributed nodes, sharding, replication/Raft, distributed transactions, vector search (M5).
+- **Implemented:** Storage Engine (M1), Indexing (M2), Query Engine & Optimization (M3 Issues #2–#8), Transactions & Recovery (M4 Issues #9–#13), and Distributed Database & Vector Search (M5 Issues #14–#19).
+- **Remaining:** End-to-end integration, benchmarks, and final demonstration (M6).
 
 ---
 
@@ -818,3 +818,56 @@ flowchart LR
 ```
 
 - **M4 benchmarks & artifacts:** `benchmarks/benchmark_txn.py` writes `benchmarks/results/m4_txn.csv`, `benchmarks/results/m4_environment.json`, and `benchmarks/results/charts/m4_txn_recovery.svg`.
+
+---
+
+## 10. M5 — Distributed Database & Vector Search
+
+Full design, message formats, local setup, and benchmark summary: [DISTRIBUTED.md](DISTRIBUTED.md). Source lives in `src/smartdb/vector.py` and `src/smartdb/distributed/` (stdlib only, zero external dependencies).
+
+### M5 Modules & Files
+
+| Path | Role |
+| --- | --- |
+| `src/smartdb/distributed/__init__.py` | Re-exports distributed nodes, configs, errors, transports, router, Raft, 2PC, and distributed vector search. |
+| `src/smartdb/distributed/protocol.py` | Exceptions (`DistributedError`, `NodeUnavailableError`, `ShardNotFoundError`, `NotLeaderError`, `DistributedTxnError`), `NodeConfig`, `ClusterConfig`, `RPCMessage`, `RPCResponse`. |
+| `src/smartdb/distributed/transport.py` | `Transport` protocol, `InMemoryTransport` (with stop/start/partition fault injection), and `HttpNodeServer` / `HttpTransport` (JSON over localhost HTTP, bypassing proxy env vars). |
+| `src/smartdb/distributed/node.py` | `DatabaseNode` wrapping a local `SmartRetailDB` with `start`/`stop`/`restart`, storage RPC handlers, and extensible `register_handler()`. |
+| `src/smartdb/distributed/sharding.py` | `ShardRouter` (deterministic SHA-256 modulo placement) and `ShardedCluster` routing CRUD and scans across shards. |
+| `src/smartdb/distributed/raft.py` | Educational `RaftNode` (leader election, term tracking, log replication, `raft_state.json` persistence, restart catch-up) and `RaftCluster`. |
+| `src/smartdb/distributed/txn_2pc.py` | `TwoPhaseParticipant` and `TwoPhaseCommitCoordinator` with persistent WALs, conflict checks, simulated crash points, and `recover()`. |
+| `src/smartdb/distributed/vector_cluster.py` | `DistributedVectorStore`, `DistributedSearchResult`, and `merge_top_k()` (dedup + deterministic tie-breaking + strict/partial shard failure modes). |
+| `src/smartdb/vector.py` | `VectorStore` persisting fixed-dimensional float vectors inside `SmartRetailDB`, `cosine_similarity`, `euclidean_distance`, `validate_vector`, and `full_scan_reference`. |
+| `tests/test_distributed_arch.py` | Node lifecycle, persistence, `InMemoryTransport` partitions, and `HttpNodeServer`/`HttpTransport` tests (#14). |
+| `tests/test_sharding.py` | Deterministic placement, distribution, CRUD routing, missing key, and unavailable shard tests (#15). |
+| `tests/test_raft.py` | Election, replication, quorum failures, leader failover, and restarted follower catch-up tests (#16). |
+| `tests/test_distributed_txn.py` | 2PC multi-shard commit, abort/unreachable rollback, coordinator crash recovery, and participant restart tests (#18). |
+| `tests/test_vector_search.py` | Persistence, upsert, validation, zero vectors, tie-breaking, and `full_scan_reference` equivalence tests (#17). |
+| `tests/test_distributed_vector.py` | Multi-shard equivalence, `merge_top_k` dedup/ties, and strict vs partial search tests (#19). |
+| `benchmarks/benchmark_vector.py` | Exact top-k latency across dataset sizes and `k` (with `correctness_ok` assertions) -> `benchmarks/results/m5_vector.csv`, `m5_environment.json`, `charts/m5_vector_latency.svg`. |
+| `benchmarks/benchmark_distributed_vector.py` | Distributed exact top-k latency & QPS across node counts (with `correctness_ok` assertions) -> `benchmarks/results/m5_distributed_vector.csv`, `charts/m5_distributed_vector.svg`. |
+| `benchmarks/benchmark_distributed.py` | Sharding read/write scaling, Raft 3 vs 5 replication, failover, 2PC vs local, and crash recovery -> `benchmarks/results/m5_distributed.csv`, `charts/m5_distributed_latency.svg`. |
+| `workloads/retail_distributed_demo.py` | Runnable end-to-end M5 retail demo (sharding, Raft failover, 2PC crash recovery, distributed top-k vector search). |
+
+### M5 Distributed & Vector Architecture
+
+```mermaid
+flowchart TB
+    Client["Client"] --> SC["ShardedCluster / ShardRouter (SHA-256)"]
+    Client --> Coord["TwoPhaseCommitCoordinator (2pc_coordinator.json)"]
+    Client --> DVS["DistributedVectorStore + merge_top_k()"]
+
+    SC --> T["Transport (InMemoryTransport / HttpTransport)"]
+    Coord --> T
+    DVS --> T
+
+    subgraph Cluster["Replicated / Sharded Nodes"]
+        N1["DatabaseNode 1\nSmartRetailDB + VectorStore\nRaftNode + 2PC Participant"]
+        N2["DatabaseNode 2\nSmartRetailDB + VectorStore\nRaftNode + 2PC Participant"]
+        N3["DatabaseNode 3\nSmartRetailDB + VectorStore\nRaftNode + 2PC Participant"]
+    end
+
+    T --> N1
+    T --> N2
+    T --> N3
+```
