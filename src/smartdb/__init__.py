@@ -20,6 +20,16 @@ from .interfaces import (
     ValidationError,
 )
 from .orm import Table
+from .query import (
+    Comparison,
+    LogicalOp,
+    NotOp,
+    Parameter,
+    SelectQuery,
+    bind_parameters,
+    evaluate_where,
+    parse_select,
+)
 from .storage.buffer_pool import BufferPool
 from .storage.page_file import PAGE_SIZE, PageFile
 from .storage.schema import Column, TableSchema
@@ -50,4 +60,12 @@ __all__ = [
     "ColumnNotFoundError",
     "RecordNotFoundError",
     "ValidationError",
+    "SelectQuery",
+    "Comparison",
+    "LogicalOp",
+    "NotOp",
+    "Parameter",
+    "parse_select",
+    "bind_parameters",
+    "evaluate_where",
 ]

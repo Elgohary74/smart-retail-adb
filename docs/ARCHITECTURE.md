@@ -1,6 +1,6 @@
 # Smart Retail DB — Architecture
 
-> **Status:** Milestones 1 and 2 implemented (Storage Engine Foundation & Advanced Indexing), plus Milestone 3 Issue #2 (Query Engine Interfaces & Lightweight ORM API).
+> **Status:** Milestones 1 and 2 implemented (Storage Engine Foundation & Advanced Indexing), plus Milestone 3 Issues #2 and #3 (Query Engine Interfaces, Lightweight ORM API, and SQL-like `SELECT` & Filtering).
 >
 > **Note:** `docs/architecture.md` (lowercase) is a legacy file and is intentionally ignored. This file (`docs/ARCHITECTURE.md`) is the authoritative architecture reference for the repository.
 
@@ -14,7 +14,7 @@ At its current stage (M1 + M2 + M3 Issue #2), the system is layered into five pa
 
 1. **Entry points & tooling:** Interactive CLI (`smartdb`), Python API (`import smartdb`), benchmark scripts, and a deterministic 5-table synthetic retail data generator.
 2. **Interfaces & ORM layer (`interfaces.py`, `orm.py`):** Defines stable `@runtime_checkable` `Protocol` contracts (`SchemaProtocol`, `TableStorageProtocol`, `IndexProtocol`, `IndexAccessProtocol`, `QueryEngineProtocol`), structured data models (`Record`, `QueryResult`), backward-compatible error classes, and the lightweight `Table` ORM handle.
-3. **Engine & query layer (`engine.py`, `query.py`):** `SmartRetailDB` owns a **shared `BufferPool`**, catalogs (`catalog.json`, `indexes.json`), `StorageTable` instances, and `IndexManager`. It supports CRUD (`insert`, `update`, `delete`), index maintenance, `execute()`, `execute_result()`, `explain()`, and `table()`/`list_tables()`/`get_schema()`. `parse_select()` parses `SELECT * FROM table [WHERE field = literal]`.
+3. **Engine & query layer (`engine.py`, `query.py`):** `SmartRetailDB` owns a **shared `BufferPool`**, catalogs (`catalog.json`, `indexes.json`), `StorageTable` instances, and `IndexManager`. It supports CRUD (`insert`, `update`, `delete`), index maintenance, `execute()`, `execute_result()`, `explain()`, and `table()`/`list_tables()`/`get_schema()`. `query.py` provides a recursive-descent parser, AST, parameter binder (`?` / `:name`), and 3-valued `NULL` evaluator for SQL-like `SELECT` queries.
 4. **Indexing layer (`indexes/`):** `IndexManager` manages secondary indexes backed by either an in-memory **B+ Tree** (`BPlusTree`) or a disk-persisted **LSM Tree** (`LSMTree` with durable tombstones and compaction), and exposes `has_index()`, `indexed_fields()`, `search()`, and `range_search()` for query execution.
 5. **Storage layer (`storage/`):** `TableSchema` validates typed/nullable records. `StorageTable` coordinates either `RowLayout` (slotted JSON pages) or `ColumnLayout` (one page stream per column plus a `_tombstones` stream) over a shared multi-stream `BufferPool` (`FIFO`/`LRU` with pinning and dirty write-back), optionally wrapped in `TransformingBackend`, and persisted via `PageBackend` (`PageFile` or `LocalObjectStore`).
 
@@ -144,6 +144,7 @@ smart-retail-adb/
 │   ├── test_engine.py                # Engine lifecycle, shared pool, typed schemas, update/delete, index rebuild
 │   ├── test_indexes.py               # B+ Tree, LSM Tree (tombstones, compaction, reset), auto-selection tests
 │   ├── test_orm_and_interfaces.py    # Protocol conformance, ORM `Table` CRUD/find/range/batches, validation errors
+│   ├── test_query.py                 # SELECT parser, precedence, NULL logic, parameterization, index range scans
 │   ├── test_storage.py               # PageFile, BufferPool (multi-stream, pins), schemas, layouts, backends
 │   └── test_workload.py              # Synthetic 5-table retail workload generator & incremental append test
 └── workloads/
@@ -185,12 +186,12 @@ You may also see local directories that are **not** part of the active tracked c
 
 | Path | Role |
 | --- | --- |
-| `src/smartdb/__init__.py` | Re-exports `SmartRetailDB`, `Table`, `Record`, `QueryResult`, `Column`, `TableSchema`, storage/index classes, `Locator`/`RecordData`, all 5 protocols, and all `SmartDBError` subclasses. |
+| `src/smartdb/__init__.py` | Re-exports `SmartRetailDB`, `Table`, `Record`, `QueryResult`, `Column`, `TableSchema`, storage/index classes, `Locator`/`RecordData`, all 5 protocols, all `SmartDBError` subclasses, and query AST/parser/evaluator helpers. |
 | `src/smartdb/cli.py` | Interactive command-line shell (`smartdb`). Supports `--db`, `--buffer-frames`, `--policy`, `--backend`, regex-parsed `CREATE TABLE` (untyped or typed with `NOT NULL`), `INSERT INTO ... VALUES (...)`, `CREATE INDEX ... USING AUTO\|BPLUS\|LSM [READS n WRITES n]`, `SELECT ...`, and meta-commands `:explain`, `:stats`, `:help`, `:quit`. |
-| `src/smartdb/engine.py` | Implements `SmartRetailDB` — owns one shared `BufferPool`, table schemas (`catalog.json`), index definitions (`indexes.json`), `StorageTable` instances, and `IndexManager`. Supports `create_table()`, `insert()`, `update()`, `delete()`, `create_index()`, `execute()`, `execute_result()`, `explain()`, `table()`, `list_tables()`, `get_schema()`, `buffer_stats()`, and `close()`. Rebuilds indexes from live rows on open to guarantee consistency with storage. Uses specific `SmartDBError` subclasses. |
+| `src/smartdb/engine.py` | Implements `SmartRetailDB` — owns one shared `BufferPool`, table schemas (`catalog.json`), index definitions (`indexes.json`), `StorageTable` instances, and `IndexManager`. Supports `create_table()`, `insert()`, `update()`, `delete()`, `create_index()`, parameterized `execute(sql, params=...)`, `execute_result(sql, params=...)`, `explain(sql, params=...)`, `table()`, `list_tables()`, `get_schema()`, `buffer_stats()`, and `close()`. Routes single equality and range predicates through indexes and projects only requested columns during scans. Rebuilds indexes on open. |
 | `src/smartdb/interfaces.py` | Defines shared type aliases (`Locator`, `RecordData`), error hierarchy (`SmartDBError`, `TableNotFoundError`, `TableExistsError`, `ColumnNotFoundError`, `RecordNotFoundError`, `ValidationError`), data models (`Record`, `QueryResult`), and five `@runtime_checkable` `Protocol` contracts (`SchemaProtocol`, `TableStorageProtocol`, `IndexProtocol`, `IndexAccessProtocol`, `QueryEngineProtocol`). |
 | `src/smartdb/orm.py` | Implements the lightweight ORM `Table` class wrapping a table in `SmartRetailDB`. Validates fields, columns, locators, record shapes, `batch_size`, and range bounds. Routes writes (`insert`, `insert_many`, partial `update`, `delete`) through `SmartRetailDB` so indexes stay in sync. Routes reads (`get`, `iter_records`, `iter_batches`, `all`, `find_records`, `find`, `find_one`, `range`, `count`) through `StorageTable` and `IndexManager` with projection and plan strings. |
-| `src/smartdb/query.py` | Implements the frozen `SelectQuery` dataclass and `parse_select(sql)` using an anchored regex (`SELECT * FROM <table> [WHERE <field> = <literal>]`) and `ast.literal_eval` to reject SQL injection and container literals. |
+| `src/smartdb/query.py` | Tokenizer, recursive-descent parser (`parse_select`), AST (`SelectQuery`, `Comparison`, `LogicalOp`, `NotOp`, `Parameter`), safe parameter binder (`bind_parameters`), column/format helpers (`referenced_columns`, `format_expr`), and 3-valued `NULL` evaluator (`evaluate_expr`, `evaluate_where`). |
 
 ### 3.4 `src/smartdb/storage/` — Storage Engine Subpackage
 
@@ -224,6 +225,7 @@ Uses Python's standard `unittest` framework (run with `PYTHONPATH=src python -m 
 | `tests/test_indexes.py` | Tests `BPlusTree` splits/duplicates/range/remove, `LSMTree` flush/reload/tombstones/compaction/reset, and `choose_index_type`. |
 | `tests/test_engine.py` | Tests `SmartRetailDB` full lifecycle, LSM persistence, `objects` backend, query parser safety, shared buffer pool, typed schema enforcement, `update`/`delete` index maintenance, index rebuild on open, and CLI typed field parsing. |
 | `tests/test_orm_and_interfaces.py` | Tests runtime `Protocol` conformance, ORM `Table` CRUD and persistence on `row` and `column` layouts, `find`/`range` across table scans/`BPLUS`/`LSM` indexes, `QueryResult` helpers, `execute_result()`, `iter_records`/`iter_batches`, and input validation/error hierarchy. |
+| `tests/test_query.py` | Tests SQL-like `SELECT` projection, comparisons, `IS [NOT] NULL`, `AND`/`OR`/`NOT` precedence, parentheses, 3-valued `NULL` logic, positional/named parameter binding, index equality and range scans, `explain()` plans, and invalid query rejection. |
 | `tests/test_workload.py` | Tests deterministic generation of all 5 retail tables (`Products`, `Customers`, `Orders`, `OrderItems`, `Inventory`), total consistency, and incremental appends. |
 
 ### 3.7 `benchmarks/` and `workloads/` — Evaluation & Data Generation
@@ -340,6 +342,32 @@ Every specific database exception inherits from both `SmartDBError` and the matc
 4. **Index rebuild on reopen:** On startup, `SmartRetailDB._load_indexes()` rebuilds all registered indexes (`BPLUS` and `LSM`) from live rows, resetting persisted LSM runs first so stale entries cannot linger after unindexed writes or crashes.
 5. **Range query semantics:** Bounds `low` and `high` are inclusive and optional (open-ended). `None` (SQL `NULL`) field values are excluded from range results. If `low > high`, an empty `QueryResult` is returned immediately.
 6. **Single-process, non-transactional:** Locking, WAL, MVCC, and crash recovery are scheduled for Milestone 4.
+
+### 4.4 Supported SQL-Like `SELECT` Grammar & Evaluation Semantics
+
+`src/smartdb/query.py` defines a small, explicit grammar parsed by a recursive-descent parser:
+
+```ebnf
+query       := "SELECT" select_list "FROM" identifier [ "WHERE" expr ] [ ";" ]
+select_list := "*" | identifier ( "," identifier )*
+expr        := or_expr
+or_expr     := and_expr ( "OR" and_expr )*
+and_expr    := not_expr ( "AND" not_expr )*
+not_expr    := "NOT" not_expr | primary
+primary     := "(" expr ")" | comparison
+comparison  := identifier comp_op value
+             | identifier "IS" [ "NOT" ] "NULL"
+comp_op     := "=" | "!=" | "<>" | "<" | "<=" | ">" | ">="
+value       := literal | placeholder
+literal     := [ "-" ] number | string | "TRUE" | "FALSE" | "NULL" | "NONE"
+placeholder := "?" | ":" identifier
+```
+
+- **AST nodes:** `SelectQuery(table, columns, where)`, `Comparison(field, op, value)`, `LogicalOp(op, left, right)`, `NotOp(expr)`, and `Parameter(name, index)`. `<>` normalizes to `!=`.
+- **Safe parameterization:** `bind_parameters(query, params)` binds positional `?` (`list`/`tuple`) or named `:name` (`dict`) scalar values (`None`, `bool`, `int`, `float`, `str`) directly into AST nodes without string interpolation. Mixing styles, wrong counts, missing keys, or non-scalar values raise `ValidationError`.
+- **3-valued `NULL` logic:** Comparisons involving `None` evaluate to `None` (unknown) except `IS NULL` / `IS NOT NULL`. `AND`, `OR`, and `NOT` propagate unknowns per SQL rules; rows pass `WHERE` only when the root expression evaluates to `True`.
+- **Injection resistance:** Comparisons require a column identifier on the left-hand side and trailing statements after `;` are rejected, so patterns like `OR 1=1` and `; DROP TABLE ...` raise `ValidationError`.
+- **Access paths in `SmartRetailDB`:** Single `=` predicates on an indexed column use `INDEX LOOKUP`; single `<`, `<=`, `>`, `>=` predicates on an indexed column use `INDEX RANGE SCAN` (re-checking strict bounds on fetched rows); all other queries use `TABLE SCAN`, reading only projected and filter columns.
 
 ---
 
@@ -578,6 +606,6 @@ Both `catalog.json` and `indexes.json`, as well as LSM run flushes, are written 
 
 ## 8. Current Scope & Remaining Milestones
 
-- **Implemented:** Storage Engine (M1), Indexing (M2), Query Engine Interfaces & ORM API (M3 Issue #2).
-- **Planned next in M3 (Issues #3–#8):** Expanded SQL-like `SELECT` grammar (projection, comparisons, `AND`/`OR`, parameterization), vectorized execution engine, join algorithms (nested-loop, hash, index nested-loop), cost-based optimizer, `EXPLAIN` plan visualization, and TPC-H subset benchmarks.
+- **Implemented:** Storage Engine (M1), Indexing (M2), Query Engine Interfaces & ORM API (M3 Issue #2), SQL-like `SELECT` & Filtering (M3 Issue #3).
+- **Planned next in M3 (Issues #4–#8):** Vectorized execution engine, join algorithms (nested-loop, hash, index nested-loop), cost-based optimizer, `EXPLAIN` plan visualization, and TPC-H subset benchmarks.
 - **Planned in M4–M5:** Transactions, MVCC, WAL, crash recovery, locking, isolation levels (M4); distributed nodes, sharding, replication/Raft, distributed transactions, vector search (M5).
