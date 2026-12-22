@@ -4,12 +4,15 @@ from __future__ import annotations
 import argparse
 import csv
 import random
-import statistics
+import sys
 import tempfile
 import time
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from benchmarks.metrics import summarize_timings_ms, write_environment_json
 from smartdb import SmartRetailDB
 
 BENCHMARK_QUERIES = (
@@ -80,7 +83,13 @@ def run(records: int, batch_sizes: list[int], repeats: int, seed: int, layouts: 
                     mode_configs = [("row", False, 0)] + [
                         ("vectorized", True, bs) for bs in batch_sizes
                     ]
-                    grouped: dict[tuple[str, int], list[dict[str, Any]]] = {}
+                    samples: dict[tuple[str, int], list[float]] = {
+                        (mode, bs): [] for mode, _, bs in mode_configs
+                    }
+
+                    # One warm-up pass before measured runs.
+                    for _, is_vec, bs in mode_configs:
+                        db.execute(sql, vectorized=is_vec, batch_size=bs if is_vec else 256)
 
                     for repeat in range(1, repeats + 1):
                         for mode, is_vec, bs in mode_configs:
@@ -95,36 +104,43 @@ def run(records: int, batch_sizes: list[int], repeats: int, seed: int, layouts: 
                                 raise AssertionError(
                                     f"Result mismatch for {layout}/{query_name}/{mode}(bs={bs})"
                                 )
-                            entry = {
-                                "layout": layout,
-                                "query": query_name,
-                                "mode": mode,
-                                "batch_size": bs if is_vec else "",
-                                "records": records,
-                                "matched_rows": len(result),
-                                "seed": seed,
-                                "repeat": repeat,
-                                "elapsed_seconds": round(elapsed, 6),
-                                "rows_per_second": round(records / elapsed, 2) if elapsed > 0 else 0.0,
-                            }
-                            rows.append(entry)
-                            grouped.setdefault((mode, bs), []).append(entry)
+                            samples[(mode, bs)].append(elapsed)
+                            rows.append(
+                                {
+                                    "layout": layout,
+                                    "query": query_name,
+                                    "mode": mode,
+                                    "batch_size": bs if is_vec else "",
+                                    "records": records,
+                                    "matched_rows": len(result),
+                                    "seed": seed,
+                                    "repeat": repeat,
+                                    "elapsed_ms": round(elapsed * 1000.0, 4),
+                                    "mean_ms": "",
+                                    "median_ms": "",
+                                    "p95_ms": "",
+                                    "stdev_ms": "",
+                                    "rows_per_second": round(records / elapsed, 2) if elapsed > 0 else 0.0,
+                                }
+                            )
 
-                    for (mode, bs), entries in grouped.items():
-                        med_elapsed = statistics.median(e["elapsed_seconds"] for e in entries)
-                        med_rps = statistics.median(e["rows_per_second"] for e in entries)
+                    for mode, is_vec, bs in mode_configs:
+                        stats = summarize_timings_ms(samples[(mode, bs)])
                         rows.append(
                             {
                                 "layout": layout,
                                 "query": query_name,
                                 "mode": mode,
-                                "batch_size": bs if mode == "vectorized" else "",
+                                "batch_size": bs if is_vec else "",
                                 "records": records,
-                                "matched_rows": entries[0]["matched_rows"],
+                                "matched_rows": len(baseline),
                                 "seed": seed,
-                                "repeat": "median",
-                                "elapsed_seconds": round(med_elapsed, 6),
-                                "rows_per_second": round(med_rps, 2),
+                                "repeat": "summary",
+                                "elapsed_ms": "",
+                                **stats,
+                                "rows_per_second": round(records / (stats["median_ms"] / 1000.0), 2)
+                                if stats["median_ms"] > 0
+                                else 0.0,
                             }
                         )
     return rows
@@ -134,12 +150,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Benchmark row vs. vectorized SELECT execution")
     parser.add_argument("--records", type=_positive_int, default=5000)
     parser.add_argument("--batch-sizes", type=_parse_batch_sizes, default=[64, 256, 1024])
-    parser.add_argument("--repeats", type=_positive_int, default=3)
+    parser.add_argument("--repeats", type=_positive_int, default=5)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--layout", choices=["both", "row", "column"], default="both")
     parser.add_argument("--output", default="benchmarks/results/m3_vectorized.csv")
     args = parser.parse_args()
 
+    write_environment_json()
     layouts = ["row", "column"] if args.layout == "both" else [args.layout]
     results = run(
         records=args.records,
@@ -160,7 +177,11 @@ def main() -> None:
         "matched_rows",
         "seed",
         "repeat",
-        "elapsed_seconds",
+        "elapsed_ms",
+        "mean_ms",
+        "median_ms",
+        "p95_ms",
+        "stdev_ms",
         "rows_per_second",
     ]
     with out_path.open("w", newline="", encoding="utf-8") as f:
@@ -168,13 +189,14 @@ def main() -> None:
         writer.writeheader()
         writer.writerows(results)
 
-    print(f"Saved {len(results)} benchmark rows to {out_path}")
+    print(f"Saved {len(results)} benchmark rows to {out_path} (warm-up + {args.repeats} repeats)")
     for row in results:
-        if row["repeat"] == "median":
+        if row["repeat"] == "summary":
             bs_label = f" bs={row['batch_size']}" if row["batch_size"] else ""
             print(
                 f"  {row['layout']:6s} | {row['query']:16s} | {row['mode']:10s}{bs_label:8s} "
-                f"| {row['elapsed_seconds']:.6f}s ({row['rows_per_second']:.0f} rows/s)"
+                f"| median={row['median_ms']:6.3f}ms mean={row['mean_ms']:6.3f}ms "
+                f"p95={row['p95_ms']:6.3f}ms stdev={row['stdev_ms']:5.3f}ms"
             )
 
 

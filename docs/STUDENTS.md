@@ -209,7 +209,7 @@ WHERE total >= 50;
 
 You can pick the algorithm explicitly with `join_algorithm=...` (default `"auto"`):
 1. **`nested_loop`** — compares every left row against every right row (`O(N × M)`). Simple, zero extra hash memory, good for tiny tables and testing.
-2. **`hash`** — builds a Python dict of `{key: [matching_right_rows]}` on the right table, then probes it for each left row (`O(N + M)`). Great general-purpose choice even when duplicate keys are skewed!
+2. **`hash`** — builds a Python dict of `{key: [matching_right_rows]}` on the right table, then probes it for each left row (`O(N + M)`). Great general-purpose choice even when duplicate keys are skewed! (Pass `vectorized=True` with `join_algorithm="hash"` to use `vectorized_hash_join()`, which streams columnar batches from `iter_batches()` and probes key vectors before building left row dicts.)
 3. **`index_nested_loop`** — scans the left table and looks up each key in the right table's `BPLUS` or `LSM` index. Best when the right side is indexed and the left side is small or selective (under heavy duplicate skew, repeated page fetches can make it slower than `hash`).
 4. **`auto`** — picks `index_nested_loop` when an index exists on the right join key, otherwise `hash`.
 
@@ -350,6 +350,17 @@ TPC-H is the classic decision-support benchmark used to test database query engi
   PYTHONPATH=src python benchmarks/benchmark_tpch.py --customers 200 --orders 600 --parts 200 --lineitems-per-order 3 --seed 42 --repeats 3
   ```
 - **Unsupported TPC-H features (for now):** `GROUP BY`, `HAVING`, `ORDER BY`, `LIMIT`, aggregates, `CASE WHEN`, `LIKE`, `IN`, `BETWEEN`, subqueries, `EXISTS`, 3+-way joins, outer joins, and arithmetic expressions in `SELECT`/`WHERE`.
+
+### Reproducible Benchmarks & Charts (`benchmarks/`)
+All four M3 benchmarks (`benchmark_vectorized.py`, `benchmark_joins.py`, `benchmark_optimizer.py`, `benchmark_tpch.py`) follow the course measurement protocol:
+- Run **1 warm-up pass** followed by **5 measured repeats** (`--repeats 5`).
+- Report **`mean_ms`, `median_ms`, `p95_ms`, and `stdev_ms`** alongside raw per-repeat rows.
+- Record machine/OS/CPU/RAM/Python metadata in `benchmarks/results/m3_environment.json`.
+- Generate labeled SVG bar charts (zero dependencies) with:
+  ```bash
+  PYTHONPATH=src python benchmarks/generate_m3_charts.py
+  ```
+  Charts are saved in `benchmarks/results/charts/`.
 
 ### Synthetic Retail Workload (`workloads/generate_retail_data.py`)
 Creates and populates all 5 retail tables (`Products`, `Customers`, `Orders`, `OrderItems`, `Inventory`) with deterministic IDs and consistent order totals. Running it again appends new rows starting from `max(id) + 1` instead of wiping the database.

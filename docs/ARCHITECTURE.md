@@ -113,15 +113,19 @@ smart-retail-adb/
 ├── benchmarks/
 │   ├── benchmark_indexes.py          # Repeatable B+ Tree vs LSM write & point-lookup benchmark
 │   ├── benchmark_storage.py          # Deterministic FIFO vs LRU buffer-pool benchmark
-│   ├── benchmark_vectorized.py       # Row-by-row vs vectorized batch SELECT benchmark
-│   ├── benchmark_joins.py            # Nested-loop vs hash vs index nested-loop JOIN benchmark
+│   ├── benchmark_vectorized.py       # Row-by-row vs vectorized batch SELECT benchmark (warm-up + 5 repeats)
+│   ├── benchmark_joins.py            # Nested-loop vs hash vs vectorized hash vs index NLJ benchmark
 │   ├── benchmark_optimizer.py        # Optimizer estimated cost vs measured time benchmark
 │   ├── benchmark_tpch.py             # TPC-H subset benchmark comparing plans against reference output
+│   ├── generate_m3_charts.py         # Pure-Python SVG bar-chart generator for M3 benchmark CSVs
+│   ├── metrics.py                    # Shared warm-up timing summary (mean/median/p95/stdev) & env metadata
 │   └── results/
-│       ├── m3_joins.csv              # Measured M3 INNER JOIN benchmark results
-│       ├── m3_optimizer.csv          # Measured M3 cost-based optimizer benchmark results
-│       ├── m3_tpch.csv               # Measured M3 TPC-H subset benchmark results
-│       └── m3_vectorized.csv         # Measured M3 vectorized execution benchmark results
+│       ├── m3_environment.json       # Recorded OS, CPU, RAM, Python version for M3 benchmark runs
+│       ├── m3_joins.csv              # Measured M3 INNER JOIN benchmark results (warm-up + 5 repeats)
+│       ├── m3_optimizer.csv          # Measured M3 cost-based optimizer benchmark results (warm-up + 5 repeats)
+│       ├── m3_tpch.csv               # Measured M3 TPC-H subset benchmark results (warm-up + 5 repeats)
+│       ├── m3_vectorized.csv         # Measured M3 vectorized execution benchmark results (warm-up + 5 repeats)
+│       └── charts/                   # Labeled pure-Python SVG latency charts for all 4 M3 benchmarks
 ├── docs/
 │   ├── ARCHITECTURE.md               # Authoritative architecture, interfaces, file map, and Mermaid diagrams
 │   ├── STUDENTS.md                   # Detailed undergraduate guide covering every part of the project
@@ -210,7 +214,7 @@ You may also see local directories that are **not** part of the active tracked c
 | `src/smartdb/engine.py` | Implements `SmartRetailDB` — owns one shared `BufferPool`, table schemas (`catalog.json`), index definitions (`indexes.json`), `StorageTable` instances, cached `TableStats`, and `IndexManager`. Supports CRUD, `create_index()`, `execute()`, `execute_result()`, `explain(format="summary"\|"tree"\|"json")`, `explain_plan()`, `analyze()`, `optimize()`, `execute_optimized()`, `table()`, `list_tables()`, `get_schema()`, `buffer_stats()`, and `close()`. Rebuilds indexes on open. |
 | `src/smartdb/explain.py` | Structured query plan visualization: `PlanNode`, `QueryPlan` (`to_dict`, `to_tree`, `to_json`, `export`), `format_plan_tree()`, and `build_query_plan()`. Renders read-only operator trees (scans, index lookups, filters, projections, joins) with estimated rows, costs, and candidate alternatives. |
 | `src/smartdb/interfaces.py` | Defines shared type aliases (`Locator`, `RecordData`), error hierarchy (`SmartDBError`, `TableNotFoundError`, `TableExistsError`, `ColumnNotFoundError`, `RecordNotFoundError`, `ValidationError`), data models (`Record`, `QueryResult`), and five `@runtime_checkable` `Protocol` contracts (`SchemaProtocol`, `TableStorageProtocol`, `IndexProtocol`, `IndexAccessProtocol`, `QueryEngineProtocol`). |
-| `src/smartdb/joins.py` | Implements `INNER JOIN` with equality conditions: `VALID_JOIN_ALGORITHMS`, `nested_loop_join()`, `hash_join()`, `index_nested_loop_join()`, `choose_join_algorithm()`, `resolve_join_plan()`, `format_join_plan()`, and `execute_join()`. Handles duplicate keys, empty inputs, `NULL` key exclusion, `bool` vs `int` distinction, column qualification/ambiguity checks, and post-join `WHERE` filtering. |
+| `src/smartdb/joins.py` | Implements `INNER JOIN` with equality conditions: `VALID_JOIN_ALGORITHMS`, `nested_loop_join()`, `hash_join()`, `vectorized_hash_join()` (batch-oriented via `iter_batches()`), `index_nested_loop_join()`, `choose_join_algorithm()`, `resolve_join_plan()`, `format_join_plan()`, and `execute_join()`. Handles duplicate keys, empty inputs, `NULL` key exclusion, `bool` vs `int` distinction, column qualification/ambiguity checks, and post-join `WHERE` filtering. |
 | `src/smartdb/optimizer.py` | Cost-based query optimizer: `ColumnStats`, `TableStats`, `collect_table_stats()`, `collect_database_stats()`, `estimate_selectivity()`, `PlanCandidate`, `OptimizationResult`, `ExecutionReport`, and `CostBasedOptimizer` (`optimize()`, `execute_plan()`). Generates candidate scan/index/join plans, picks the cheapest, and compares estimated vs. actual execution cost. |
 | `src/smartdb/orm.py` | Implements the lightweight ORM `Table` class wrapping a table in `SmartRetailDB`. Validates fields, columns, locators, record shapes, `batch_size`, and range bounds. Routes writes (`insert`, `insert_many`, partial `update`, `delete`) through `SmartRetailDB` so indexes stay in sync. Routes reads (`get`, `iter_records`, `iter_batches`, `all`, `find_records`, `find`, `find_one`, `range`, `count`) through `StorageTable` and `IndexManager` with projection and plan strings. |
 | `src/smartdb/query.py` | Tokenizer, recursive-descent parser (`parse_select`), AST (`SelectQuery`, `Comparison`, `LogicalOp`, `NotOp`, `Parameter`), safe parameter binder (`bind_parameters`), column/format helpers (`referenced_columns`, `format_expr`), and 3-valued `NULL` evaluator (`evaluate_expr`, `evaluate_where`). |
@@ -266,7 +270,11 @@ Uses Python's standard `unittest` framework (run with `PYTHONPATH=src python -m 
 | `benchmarks/benchmark_joins.py` | Benchmarks `nested_loop`, `hash`, and `index_nested_loop` (`BPLUS`) across `unique`, `skewed`, and `selective` distributions, asserts multiset equivalence, and saves per-repeat + median rows to `benchmarks/results/m3_joins.csv`. |
 | `benchmarks/benchmark_optimizer.py` | Compares optimizer estimated cost and cardinality against measured elapsed time and buffer reads across 6 single-table and join scenarios, saving results to `benchmarks/results/m3_optimizer.csv`. |
 | `benchmarks/benchmark_tpch.py` | Evaluates all 5 adapted TPC-H queries across every valid plan (`table_scan`, `vectorized_scan`, `index_range_scan`, `nested_loop`, `hash`, `index_nested_loop`), verifies output against `reference_result()`, and saves raw + median rows to `benchmarks/results/m3_tpch.csv`. |
-| `benchmarks/results/m3_joins.csv` | Tracked raw + median benchmark results from `benchmark_joins.py` (seed 42, 3 repeats). |
+| `benchmarks/results/m3_joins.csv` | Tracked raw + summary benchmark results from `benchmark_joins.py` (seed 42, warm-up + 5 repeats). |
+| `benchmarks/metrics.py` | Shared helper capturing machine/OS/Python metadata (`m3_environment.json`) and summarizing elapsed seconds into `mean_ms`, `median_ms`, `p95_ms`, and `stdev_ms`. |
+| `benchmarks/generate_m3_charts.py` | Pure-Python generator producing 4 labeled horizontal bar-chart SVGs in `benchmarks/results/charts/` from the M3 summary CSV rows. |
+| `benchmarks/results/m3_environment.json` | Recorded machine specs (OS, CPU model/cores, RAM, Python version, UTC timestamp) for the saved M3 benchmark runs. |
+| `benchmarks/results/charts/*.svg` | Labeled latency comparison charts for vectorized SELECT, JOIN algorithms, optimizer plan selection, and the TPC-H subset. |
 | `benchmarks/results/m3_optimizer.csv` | Tracked optimizer estimate vs. measured timing results from `benchmark_optimizer.py` (seed 42, 3 repeats). |
 | `benchmarks/results/m3_tpch.csv` | Tracked TPC-H subset benchmark results (200 customers, 600 orders, 200 parts, 1,800 lineitems, seed 42, 3 repeats). |
 | `benchmarks/results/m3_vectorized.csv` | Tracked raw + median benchmark results from `benchmark_vectorized.py` (5,000 rows, seed 42, batch sizes 64/256/1024, 3 repeats). |
@@ -446,6 +454,7 @@ flowchart TD
 | --- | --- | --- | --- | --- |
 | `nested_loop` | `O(N × M)` | `O(1)` extra (rows loaded for scan) | Very small tables or baseline verification | Slow as table sizes grow |
 | `hash` | `O(N + M)` avg | `O(M)` hash table on right input | General equi-joins, skewed duplicates, no index | Needs memory for the build side |
+| `vectorized_hash` | `O(N + M)` avg | `O(M)` hash table + batch vectors | Batch-oriented equi-joins via `iter_batches()` (probes key vector before materializing left rows) | Slightly higher dict-batch overhead on tiny inputs |
 | `index_nested_loop` | `O(N × log M)` + fetches | `O(1)` extra | Small/selective left side + indexed right key | Requires an index on right key; repeated page fetches hurt under heavy duplicate skew |
 
 **Current limitations:** Equality `INNER JOIN` only (no `LEFT`/`RIGHT`/`FULL` outer joins, non-equality `ON` conditions, multi-way joins, or unaliased self-joins). `NULL` join keys never match, and `bool` values never match `int`/`float`. Note also that existing M2 `BPlusTree`/`LSMTree` indexes require non-`NULL` comparable keys.

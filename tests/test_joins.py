@@ -134,6 +134,27 @@ class JoinExecutionTests(unittest.TestCase):
                 self.assertEqual(_freeze_rows(res.rows), _freeze_rows(nl))
                 self.assertEqual(_freeze_rows(res.rows), _freeze_rows(hj))
 
+    def test_vectorized_hash_join_equivalence(self):
+        sql = (
+            "SELECT Orders.order_id, Customers.name, total "
+            "FROM Orders INNER JOIN Customers ON Orders.customer_id = Customers.customer_id"
+        )
+        for layout in ("row", "column"):
+            with self.subTest(layout=layout), tempfile.TemporaryDirectory() as tmp:
+                with self._seed_retail(Path(tmp) / "db", layout=layout, index_kind=None) as db:
+                    expected = _freeze_rows(db.execute(sql, join_algorithm="hash"))
+                    self.assertEqual(len(expected), 5)
+                    for bs in (1, 3, 64):
+                        actual = db.execute(
+                            sql,
+                            join_algorithm="hash",
+                            vectorized=True,
+                            batch_size=bs,
+                        )
+                        self.assertEqual(_freeze_rows(actual), expected)
+                    plan = db.explain(sql, join_algorithm="hash", vectorized=True, batch_size=3)
+                    self.assertIn("VECTORIZED HASH JOIN (batch_size=3)", plan)
+
     def test_empty_inputs(self):
         with tempfile.TemporaryDirectory() as tmp:
             with SmartRetailDB(Path(tmp) / "db") as db:

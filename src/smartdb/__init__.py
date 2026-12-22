@@ -27,6 +27,7 @@ from .joins import (
     hash_join,
     index_nested_loop_join,
     nested_loop_join,
+    vectorized_hash_join,
 )
 from .optimizer import (
     ColumnStats,
@@ -100,6 +101,7 @@ __all__ = [
     "VALID_JOIN_ALGORITHMS",
     "nested_loop_join",
     "hash_join",
+    "vectorized_hash_join",
     "index_nested_loop_join",
     "choose_join_algorithm",
     "execute_join",

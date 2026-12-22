@@ -1,19 +1,27 @@
-"""Benchmark nested-loop, hash, and index nested-loop INNER JOIN algorithms."""
+"""Benchmark nested-loop, hash, vectorized hash, and index nested-loop INNER JOINs."""
 from __future__ import annotations
 
 import argparse
 import csv
 import random
-import statistics
+import sys
 import tempfile
 import time
 from collections import Counter
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from benchmarks.metrics import summarize_timings_ms, write_environment_json
 from smartdb import SmartRetailDB
 
-ALGORITHMS = ("nested_loop", "hash", "index_nested_loop")
+JOIN_CONFIGS = (
+    ("nested_loop", "nested_loop", False),
+    ("hash", "hash", False),
+    ("vectorized_hash", "hash", True),
+    ("index_nested_loop", "index_nested_loop", False),
+)
 
 
 def _positive_int(value: str) -> int:
@@ -38,7 +46,6 @@ def _populate_scenario(db: SmartRetailDB, distribution: str, left_n: int, right_
         for oid in range(left_n):
             db.insert("Orders", {"order_id": oid, "customer_id": oid % right_n, "amount": round(rng.uniform(5, 200), 2)})
     elif distribution == "skewed":
-        # Heavy duplicate keys concentrated on a small key range (10 distinct keys).
         key_space = 10
         for cid in range(right_n):
             db.insert("Customers", {"customer_id": cid % key_space, "name": f"Cust-{cid}"})
@@ -46,7 +53,6 @@ def _populate_scenario(db: SmartRetailDB, distribution: str, left_n: int, right_
             key = 0 if rng.random() < 0.5 else rng.randint(1, key_space - 1)
             db.insert("Orders", {"order_id": oid, "customer_id": key, "amount": round(rng.uniform(5, 200), 2)})
     elif distribution == "selective":
-        # ~10% of left rows match a right row.
         for cid in range(right_n):
             db.insert("Customers", {"customer_id": cid * 10, "name": f"Cust-{cid}"})
         for oid in range(left_n):
@@ -76,43 +82,55 @@ def run(repeats: int, seed: int) -> list[dict[str, Any]]:
             with SmartRetailDB(Path(tmp) / "db", buffer_frames=128) as db:
                 _populate_scenario(db, distribution, left_n, right_n, seed)
                 baseline: Counter | None = None
-                grouped: dict[str, list[dict[str, Any]]] = {algo: [] for algo in ALGORITHMS}
+                samples: dict[str, list[float]] = {label: [] for label, _, _ in JOIN_CONFIGS}
+                matched = 0
+
+                # One warm-up pass before measured runs.
+                for _, algo, is_vec in JOIN_CONFIGS:
+                    db.execute(sql, join_algorithm=algo, vectorized=is_vec, batch_size=256)
 
                 for repeat in range(1, repeats + 1):
-                    for algo in ALGORITHMS:
+                    for label, algo, is_vec in JOIN_CONFIGS:
                         start = time.perf_counter()
-                        rows = db.execute(sql, join_algorithm=algo)
+                        rows = db.execute(sql, join_algorithm=algo, vectorized=is_vec, batch_size=256)
                         elapsed = time.perf_counter() - start
                         frozen = _freeze(rows)
                         if baseline is None:
                             baseline = frozen
                         elif frozen != baseline:
-                            raise AssertionError(f"Mismatch in {distribution}({left_n},{right_n}) for {algo}")
-                        entry = {
-                            "distribution": distribution,
-                            "left_rows": left_n,
-                            "right_rows": right_n,
-                            "algorithm": algo,
-                            "matched_rows": len(rows),
-                            "seed": seed,
-                            "repeat": repeat,
-                            "elapsed_seconds": round(elapsed, 6),
-                        }
-                        output_rows.append(entry)
-                        grouped[algo].append(entry)
+                            raise AssertionError(f"Mismatch in {distribution}({left_n},{right_n}) for {label}")
+                        matched = len(rows)
+                        samples[label].append(elapsed)
+                        output_rows.append(
+                            {
+                                "distribution": distribution,
+                                "left_rows": left_n,
+                                "right_rows": right_n,
+                                "algorithm": label,
+                                "matched_rows": matched,
+                                "seed": seed,
+                                "repeat": repeat,
+                                "elapsed_ms": round(elapsed * 1000.0, 4),
+                                "mean_ms": "",
+                                "median_ms": "",
+                                "p95_ms": "",
+                                "stdev_ms": "",
+                            }
+                        )
 
-                for algo in ALGORITHMS:
-                    med = statistics.median(e["elapsed_seconds"] for e in grouped[algo])
+                for label, _, _ in JOIN_CONFIGS:
+                    stats = summarize_timings_ms(samples[label])
                     output_rows.append(
                         {
                             "distribution": distribution,
                             "left_rows": left_n,
                             "right_rows": right_n,
-                            "algorithm": algo,
-                            "matched_rows": grouped[algo][0]["matched_rows"],
+                            "algorithm": label,
+                            "matched_rows": matched,
                             "seed": seed,
-                            "repeat": "median",
-                            "elapsed_seconds": round(med, 6),
+                            "repeat": "summary",
+                            "elapsed_ms": "",
+                            **stats,
                         }
                     )
     return output_rows
@@ -120,11 +138,12 @@ def run(repeats: int, seed: int) -> list[dict[str, Any]]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Benchmark INNER JOIN algorithms")
-    parser.add_argument("--repeats", type=_positive_int, default=3)
+    parser.add_argument("--repeats", type=_positive_int, default=5)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--output", default="benchmarks/results/m3_joins.csv")
     args = parser.parse_args()
 
+    write_environment_json()
     results = run(repeats=args.repeats, seed=args.seed)
     out_path = Path(args.output)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -136,19 +155,24 @@ def main() -> None:
         "matched_rows",
         "seed",
         "repeat",
-        "elapsed_seconds",
+        "elapsed_ms",
+        "mean_ms",
+        "median_ms",
+        "p95_ms",
+        "stdev_ms",
     ]
     with out_path.open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(results)
 
-    print(f"Saved {len(results)} benchmark rows to {out_path}")
+    print(f"Saved {len(results)} benchmark rows to {out_path} (warm-up + {args.repeats} repeats)")
     for row in results:
-        if row["repeat"] == "median":
+        if row["repeat"] == "summary":
             print(
                 f"  {row['distribution']:9s} ({row['left_rows']:3d}x{row['right_rows']:3d}) "
-                f"| {row['algorithm']:17s} | {row['elapsed_seconds']:.6f}s (matches={row['matched_rows']})"
+                f"| {row['algorithm']:17s} | median={row['median_ms']:7.3f}ms "
+                f"mean={row['mean_ms']:7.3f}ms p95={row['p95_ms']:7.3f}ms stdev={row['stdev_ms']:6.3f}ms"
             )
 
 
