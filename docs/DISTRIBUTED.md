@@ -120,3 +120,15 @@ Cross-shard updates use **Two-Phase Commit (2PC)** with persistent coordinator (
    - Participant restart after prepare: `2pc_participant.json` preserves `PREPARED` state until the coordinator delivers the final decision.
 
 - **Blocking & limitations**: Classic 2PC is a **blocking protocol** — if the coordinator crashes while participants are `PREPARED`, those participants hold their prepared key locks until the coordinator recovers. Running the coordinator itself on a Raft-replicated log (to remove the single point of failure) is future work.
+
+## 9. Exact Top-k Vector Search (`vector.py`)
+
+`VectorStore(db, table_name, dim)` stores fixed-dimensional float vectors directly inside a `SmartRetailDB` table (`id`, `vector`, `metadata`), persisting them in the custom page storage engine.
+
+- **Validation**: Rejects wrong length, non-list/tuple inputs, `bool`, non-numeric values, `NaN`, and `Inf` with `ValidationError`.
+- **Upsert behavior**: `add()` updates an existing `record_id` in place instead of creating duplicates.
+- **Metrics**:
+  - `cosine`: Higher similarity is better; if either vector has zero norm, similarity is defined as `0.0` (no division by zero).
+  - `euclidean`: Lower L2 distance is better.
+- **Tie-breaking**: Deterministic ascending `record_id` order (`(-score, record_id)` for cosine, `(score, record_id)` for euclidean).
+- **Reference baseline**: `full_scan_reference()` provides a pure-Python ground truth used in correctness tests.

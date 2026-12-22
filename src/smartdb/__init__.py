@@ -55,6 +55,14 @@ from .query import (
 from .storage.buffer_pool import BufferPool
 from .storage.page_file import PAGE_SIZE, PageFile
 from .storage.schema import Column, TableSchema
+from .vector import (
+    VectorSearchResult,
+    VectorStore,
+    cosine_similarity,
+    euclidean_distance,
+    full_scan_reference,
+    validate_vector,
+)
 from .vectorized import (
     DEFAULT_BATCH_SIZE,
     RecordBatch,
@@ -123,4 +131,10 @@ __all__ = [
     "evaluate_batch_expr",
     "filter_batch",
     "execute_vectorized_scan",
+    "VectorSearchResult",
+    "VectorStore",
+    "cosine_similarity",
+    "euclidean_distance",
+    "full_scan_reference",
+    "validate_vector",
 ]
