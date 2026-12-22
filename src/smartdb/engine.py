@@ -15,6 +15,14 @@ from .interfaces import (
     ValidationError,
 )
 from .joins import execute_join, format_join_plan, resolve_join_plan
+from .optimizer import (
+    CostBasedOptimizer,
+    ExecutionReport,
+    OptimizationResult,
+    TableStats,
+    collect_database_stats,
+    collect_table_stats,
+)
 from .orm import Table
 from .query import (
     Comparison,
@@ -54,6 +62,7 @@ class SmartRetailDB:
         self.index_catalog_path = self.directory / "indexes.json"
         self.tables: dict[str, StorageTable] = {}
         self.schemas: dict[str, dict[str, Any]] = {}
+        self._stats_cache: dict[str, TableStats] = {}
         self.index_manager = IndexManager(self.directory / "index_data")
         self._load_catalog()
         self._open_tables()
@@ -225,13 +234,15 @@ class SmartRetailDB:
         *,
         vectorized: bool = False,
         batch_size: int = DEFAULT_BATCH_SIZE,
+        use_index: bool = True,
     ) -> list[dict[str, Any]]:
         if vectorized:
             validate_batch_size(batch_size)
         where = query.where
         # Fast path 1: single equality lookup via secondary index.
         if (
-            isinstance(where, Comparison)
+            use_index
+            and isinstance(where, Comparison)
             and where.op == "="
             and where.value is not None
             and self.index_manager.has_index(query.table, where.field)
@@ -241,7 +252,8 @@ class SmartRetailDB:
 
         # Fast path 2: single range comparison via secondary index.
         if (
-            isinstance(where, Comparison)
+            use_index
+            and isinstance(where, Comparison)
             and where.op in {"<", "<=", ">", ">="}
             and where.value is not None
             and self.index_manager.has_index(query.table, where.field)
@@ -385,6 +397,36 @@ class SmartRetailDB:
         table = self._get_table(query.table)
         self._validate_query_columns(table, query)
         return self._format_plan(table, query, vectorized=vectorized, batch_size=batch_size)
+
+    def analyze(self, table_name: str | None = None) -> dict[str, TableStats]:
+        if table_name is not None:
+            stats = collect_table_stats(self, table_name)
+            self._stats_cache[table_name] = stats
+            return {table_name: stats}
+        all_stats = collect_database_stats(self)
+        self._stats_cache.update(all_stats)
+        return all_stats
+
+    def optimize(
+        self,
+        sql: str,
+        params: Sequence[Any] | Mapping[str, Any] | None = None,
+        *,
+        batch_size: int = DEFAULT_BATCH_SIZE,
+    ) -> OptimizationResult:
+        return CostBasedOptimizer(self).optimize(sql, params=params, batch_size=batch_size)
+
+    def execute_optimized(
+        self,
+        sql: str,
+        params: Sequence[Any] | Mapping[str, Any] | None = None,
+        *,
+        batch_size: int = DEFAULT_BATCH_SIZE,
+        force_plan: str | None = None,
+    ) -> ExecutionReport:
+        return CostBasedOptimizer(self).execute_plan(
+            sql, params=params, batch_size=batch_size, force_plan=force_plan
+        )
 
     def table(self, name: str) -> Table:
         return Table(self, name)

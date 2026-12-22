@@ -225,6 +225,25 @@ PYTHONPATH=src python benchmarks/benchmark_joins.py --repeats 3 --seed 42
 ```
 Measured results are saved in `benchmarks/results/m3_joins.csv`.
 
+### Cost-Based Query Optimizer (`src/smartdb/optimizer.py`)
+Even when an index exists, using it isn't always faster! If a filter matches 60% of a table, chasing hundreds of index pointers is much slower than scanning the table straight through. The **cost-based optimizer** solves this by estimating how many rows each query will match and picking the cheapest valid plan:
+
+1. **Collect stats** with `db.analyze()`: counts `row_count`, `page_count`, per-column `distinct_count` (NDV), `null_count`, `min_value`, `max_value`, and whether each column is indexed.
+2. **Estimate selectivity** (`estimate_selectivity()`): guesses what fraction of rows pass `WHERE` (e.g., `=` uses `1 / NDV`, numeric `<`/`>` interpolates between `min` and `max`, `AND` multiplies probabilities).
+3. **Price candidate plans:** scores `table_scan`, `vectorized_scan`, `index_lookup`/`index_range_scan` (for single-table queries) or `nested_loop`, `hash`, `index_nested_loop` (for joins).
+4. **Pick the cheapest** plan and optionally measure it with `db.execute_optimized()`:
+
+```python
+db.analyze()  # refresh statistics
+opt = db.optimize("SELECT product_id FROM Products WHERE flag = 'A'")
+print(opt.selected.plan_type, opt.selected.estimated_cost)  # vectorized_scan beats index_lookup!
+
+report = db.execute_optimized("SELECT product_id FROM Products WHERE product_id = 42")
+print(report.optimization.selected.plan_type, report.actual_rows, report.actual_elapsed_seconds)
+```
+
+You can also pass `force_plan="table_scan"` (or `"hash"`, etc.) to compare estimated vs. actual times across plans. Run `PYTHONPATH=src python benchmarks/benchmark_optimizer.py --repeats 3 --seed 42` to reproduce the saved comparison in `benchmarks/results/m3_optimizer.csv`.
+
 ### Stable Interfaces & Data Models (`src/smartdb/interfaces.py`)
 This file defines the contracts that connect storage, indexes, the query engine, and the ORM:
 
@@ -320,6 +339,7 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 | `tests/test_storage.py` | Page files, object store, transform hooks, shared buffer pool & pinning, schemas, row/column CRUD & projection savings |
 | `tests/test_indexes.py` | B+ Tree splits/duplicates/range/remove, LSM flush/reload/tombstones/compaction/reset, auto-selection heuristic |
 | `tests/test_joins.py` | `nested_loop`, `hash`, `index_nested_loop`, and `auto` `INNER JOIN` equivalence, duplicates, empty inputs, `NULL` exclusion, error cases |
+| `tests/test_optimizer.py` | Stats collection, selectivity estimation, distribution-driven plan selection, `force_plan`, `ExecutionReport`, error cases |
 | `tests/test_engine.py` | `SmartRetailDB` persistence, index maintenance on update/delete, index rebuild on open, SQL safety, CLI parsing |
 | `tests/test_orm_and_interfaces.py` | Runtime `Protocol` checks, ORM `Table` CRUD/find/range/batches on both layouts, `QueryResult`, `execute_result()`, error handling |
 | `tests/test_query.py` | `SELECT` projection, comparisons, `IS [NOT] NULL`, `AND`/`OR`/`NOT` precedence, 3-valued `NULL` logic, parameterized queries, index lookups/range scans, invalid query rejection |
