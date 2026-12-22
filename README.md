@@ -16,7 +16,7 @@ Everything — persistent page files, buffer pool, row/column layouts, B+ Tree &
 | **M4 — Transactions & Recovery** | ✅ Done | ACID transaction lifecycle (`db.begin()`, `commit()`, `rollback()`), MVCC snapshots (`xmin`/`xmax`, `vacuum()`), `READ COMMITTED` / `REPEATABLE READ` / `SERIALIZABLE` (Strict 2PL table locks preventing write skew), CRC32 `WriteAheadLog` + `BufferPool` WAL hook, checkpoints & 3-phase ARIES recovery (Analysis/Redo/Undo with CLRs), `LockManager` (`S`/`X` locks + wait-for-graph deadlock detection), transactional `SELECT`/`JOIN` integration, crash-recovery demo & M4 benchmarks |
 | **M5 — Distributed Layer & Vector Search** | ✅ Done | `DatabaseNode` + `InMemoryTransport`/localhost HTTP RPC, deterministic SHA-256 `ShardRouter` & `ShardedCluster`, educational `RaftNode` (leader election, quorum replication, failover, restart catch-up), `TwoPhaseCommitCoordinator` + `TwoPhaseParticipant` (persistent logs, crash recovery), exact top-k `VectorStore` & `DistributedVectorStore` (`cosine`/`euclidean`, dedup, partial-result mode), retail distributed demo & M5 benchmarks + SVG charts |
 
-> **Documentation:** See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for architecture diagrams and interfaces, [docs/TRANSACTIONS.md](docs/TRANSACTIONS.md) for M4, [docs/DISTRIBUTED.md](docs/DISTRIBUTED.md) for M5 design & benchmark analysis, and [docs/STUDENTS.md](docs/STUDENTS.md) for a step-by-step student guide.
+> **Documentation:** See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for architecture diagrams and interfaces, [docs/TRANSACTIONS.md](docs/TRANSACTIONS.md) for M4, [docs/DISTRIBUTED.md](docs/DISTRIBUTED.md) for M5, [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the unified benchmark suite, [docs/EVALUATION.md](docs/EVALUATION.md) for M6 performance/scalability/fault-tolerance evaluation, and [docs/STUDENTS.md](docs/STUDENTS.md) for a step-by-step student guide.
 
 ---
 
@@ -205,6 +205,8 @@ Regenerate all M3 SVG charts from the CSVs:
 PYTHONPATH=src python3 benchmarks/generate_m3_charts.py
 ```
 
+* [m1_storage_latency.svg](benchmarks/results/charts/m1_storage_latency.svg)
+* [m2_indexes_latency.svg](benchmarks/results/charts/m2_indexes_latency.svg)
 * [m3_vectorized_latency.svg](benchmarks/results/charts/m3_vectorized_latency.svg)
 * [m3_joins_latency.svg](benchmarks/results/charts/m3_joins_latency.svg)
 * [m3_optimizer_latency.svg](benchmarks/results/charts/m3_optimizer_latency.svg)

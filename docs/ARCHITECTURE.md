@@ -1,6 +1,6 @@
 # Smart Retail DB — Architecture
 
-> **Status:** Milestones 1–5 and Milestone 6 Issues #20–#22 implemented (Component Integration, End-to-End Smart Retail Workflows, and Reproducible Benchmark Suite). Remaining M6 work: performance/scalability/fault-tolerance evaluation (#23) and final report/demo (#24).
+> **Status:** Milestones 1–5 and Milestone 6 Issues #20–#23 implemented (Integration, Retail Workflows, Reproducible Benchmark Suite, and Evaluation Report). Remaining M6 work: final technical report and demonstration (#24).
 >
 > **Note:** `docs/architecture.md` (lowercase) is a legacy file and is intentionally ignored. This file (`docs/ARCHITECTURE.md`) is the authoritative architecture reference for the repository.
 
@@ -122,6 +122,7 @@ smart-retail-adb/
 │   ├── benchmark_optimizer.py        # Optimizer estimated cost vs measured time benchmark
 │   ├── benchmark_tpch.py             # TPC-H subset benchmark comparing plans against reference output
 │   ├── generate_m3_charts.py         # Pure-Python SVG bar-chart generator for M3 benchmark CSVs
+│   ├── generate_m6_charts.py         # Pure-Python SVG bar-chart generator for M1/M2 benchmark CSVs (#23)
 │   ├── metrics.py                    # Shared warm-up timing summary (mean/median/p95/stdev) & env metadata
 │   ├── run_suite.py                  # Unified reproducible benchmark runner + m6_suite_manifest.json (#22)
 │   └── results/
@@ -135,6 +136,7 @@ smart-retail-adb/
 │   ├── ARCHITECTURE.md               # Authoritative architecture, interfaces, file map, and Mermaid diagrams
 │   ├── BENCHMARKS.md                 # Reproducible benchmark suite & command guide (M6 #22)
 │   ├── DISTRIBUTED.md                # M5 distributed architecture, Raft, 2PC, vector search, benchmarks
+│   ├── EVALUATION.md                 # M6 #23 performance, scalability & fault-tolerance evaluation report
 │   ├── STUDENTS.md                   # Detailed undergraduate guide covering every part of the project
 │   ├── TRANSACTIONS.md               # M4 transactions, MVCC, Strict 2PL, WAL, and ARIES recovery guide
 │   ├── architecture.md               # Legacy M1/M2 notes (ignored — kept untouched)
@@ -796,8 +798,8 @@ Metadata files (`catalog.json`, `indexes.json`, `txn_meta.json`, `raft_state.jso
 
 ## 8. Current Scope & Remaining Milestones
 
-- **Implemented:** Storage Engine (M1), Indexing (M2), Query Engine & Optimization (M3 Issues #2–#8), Transactions & Recovery (M4 Issues #9–#13), Distributed Database & Vector Search (M5 Issues #14–#19), Component Integration (M6 Issue #20), End-to-End Smart Retail Workflows (M6 Issue #21), and Reproducible Benchmark Suite (M6 Issue #22).
-- **Remaining (M6):** Performance/scalability/fault-tolerance evaluation (#23) and final report/demo (#24).
+- **Implemented:** Storage Engine (M1), Indexing (M2), Query Engine & Optimization (M3 Issues #2–#8), Transactions & Recovery (M4 Issues #9–#13), Distributed Database & Vector Search (M5 Issues #14–#19), Component Integration (M6 Issue #20), End-to-End Smart Retail Workflows (M6 Issue #21), Reproducible Benchmark Suite (M6 Issue #22), and Performance/Scalability/Fault-Tolerance Evaluation (M6 Issue #23).
+- **Remaining (M6):** Final technical report and demonstration (#24).
 
 ### M6 Issue #22 Reproducible Benchmark Suite
 

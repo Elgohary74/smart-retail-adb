@@ -510,5 +510,5 @@ Instead of running 10 benchmark scripts one by one, use `benchmarks/run_suite.py
 PYTHONPATH=src python3 benchmarks/run_suite.py --list
 PYTHONPATH=src python3 benchmarks/run_suite.py --quick --output-dir /tmp/smartdb_bench_smoke
 ```
-It saves raw CSVs, charts, and a `m6_suite_manifest.json` recording your machine specs, git commit, seed, repeats, and exact commands. See [BENCHMARKS.md](BENCHMARKS.md) for the full guide.
+It saves raw CSVs, charts, and a `m6_suite_manifest.json` recording your machine specs, git commit, seed, repeats, and exact commands. See [BENCHMARKS.md](BENCHMARKS.md) for how to run them and [EVALUATION.md](EVALUATION.md) for the measured results, charts, fault-tolerance matrix, and bottleneck analysis (M6 Issue #23).
 
