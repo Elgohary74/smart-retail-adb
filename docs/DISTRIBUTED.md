@@ -93,3 +93,15 @@ shard_id = int.from_bytes(sha256(f"{table}:{key}").digest()[:8], "big") % len(no
 - `scan(table, allow_partial=False)` queries all shards; if a shard is offline, it raises `NodeUnavailableError` unless `allow_partial=True`.
 - **Errors**: Missing shard key, unknown table shard key, `None` key, or invalid shard id raise `ShardNotFoundError`.
 - **Limitations**: Uses static modulo hashing; adding or removing nodes requires offline data rebalancing (consistent hashing / live resharding is out of scope).
+
+## 7. Replication & Raft Consensus (`raft.py`)
+
+Each `RaftNode` wraps a `DatabaseNode` and persists `{current_term, voted_for, log}` atomically to `raft_state.json`.
+
+- **Replication unit**: Ordered, 1-indexed state-machine commands (`create_table`, `insert`, `update`, `delete`).
+- **Leader election**: `start_election()` increments term, votes for self, sends `raft_request_vote` checking log up-to-dateness, and becomes leader on majority (`N // 2 + 1`).
+- **Log replication & commitment**: Only the leader accepts writes (`NotLeaderError` otherwise). Entries replicate via `raft_append_entries` with `next_index` backtracking and are committed/applied in order once replicated on a majority.
+- **Consistency guarantees & limitations**:
+  - Committed entries survive minority failures and leader changes without conflicting histories.
+  - Writes fail when fewer than a majority of nodes are reachable.
+  - This is a clean educational Raft implementation guided by Ongaro & Ousterhout (2014). It is tested with local simulations and is **not** a production-grade consensus engine (no randomized election timer daemon, no log compaction/snapshots, and no dynamic membership changes).

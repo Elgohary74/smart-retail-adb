@@ -11,6 +11,7 @@ from .protocol import (
     RPCResponse,
     ShardNotFoundError,
 )
+from .raft import RaftCluster, RaftLogEntry, RaftNode
 from .sharding import DEFAULT_SHARD_KEYS, ShardedCluster, ShardRouter
 from .transport import HttpNodeServer, HttpTransport, InMemoryTransport, Transport
 
@@ -28,6 +29,9 @@ __all__ = [
     "NotLeaderError",
     "RPCMessage",
     "RPCResponse",
+    "RaftCluster",
+    "RaftLogEntry",
+    "RaftNode",
     "ShardNotFoundError",
     "ShardRouter",
     "ShardedCluster",
