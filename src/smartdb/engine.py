@@ -28,6 +28,7 @@ from .query import (
 from .storage.buffer_pool import BufferPool
 from .storage.schema import ColumnSpec, TableSchema
 from .storage.table import StorageTable
+from .vectorized import DEFAULT_BATCH_SIZE, execute_vectorized_scan, validate_batch_size
 
 
 class SmartRetailDB:
@@ -216,8 +217,16 @@ class SmartRetailDB:
         return output_cols
 
     def _run_select(
-        self, table: StorageTable, query: SelectQuery, output_cols: tuple[str, ...]
+        self,
+        table: StorageTable,
+        query: SelectQuery,
+        output_cols: tuple[str, ...],
+        *,
+        vectorized: bool = False,
+        batch_size: int = DEFAULT_BATCH_SIZE,
     ) -> list[dict[str, Any]]:
+        if vectorized:
+            validate_batch_size(batch_size)
         where = query.where
         # Fast path 1: single equality lookup via secondary index.
         if (
@@ -247,7 +256,10 @@ class SmartRetailDB:
             locators = [loc for _, loc in entries]
             return self._fetch_matching_rows(table, locators, where, output_cols)
 
-        # Fallback: table scan reading only projected and filter columns.
+        if vectorized:
+            return execute_vectorized_scan(table, query, output_cols, batch_size=batch_size)
+
+        # Fallback: row-by-row table scan reading only projected and filter columns.
         read_cols = list(output_cols)
         for col in referenced_columns(where):
             if col not in read_cols:
@@ -281,32 +293,51 @@ class SmartRetailDB:
         self,
         sql: str,
         params: Sequence[Any] | Mapping[str, Any] | None = None,
+        *,
+        vectorized: bool = False,
+        batch_size: int = DEFAULT_BATCH_SIZE,
     ) -> list[dict[str, Any]]:
         query = bind_parameters(parse_select(sql), params)
         table = self._get_table(query.table)
         output_cols = self._validate_query_columns(table, query)
-        return self._run_select(table, query, output_cols)
+        return self._run_select(
+            table, query, output_cols, vectorized=vectorized, batch_size=batch_size
+        )
 
     def execute_result(
         self,
         sql: str,
         params: Sequence[Any] | Mapping[str, Any] | None = None,
+        *,
+        vectorized: bool = False,
+        batch_size: int = DEFAULT_BATCH_SIZE,
     ) -> QueryResult:
         query = bind_parameters(parse_select(sql), params)
         table = self._get_table(query.table)
         output_cols = self._validate_query_columns(table, query)
-        rows = self._run_select(table, query, output_cols)
+        rows = self._run_select(
+            table, query, output_cols, vectorized=vectorized, batch_size=batch_size
+        )
         return QueryResult(
             columns=output_cols,
             rows=rows,
             table=query.table,
-            plan=self._format_plan(table, query),
+            plan=self._format_plan(table, query, vectorized=vectorized, batch_size=batch_size),
         )
 
-    def _format_plan(self, table: StorageTable, query: SelectQuery) -> str:
+    def _format_plan(
+        self,
+        table: StorageTable,
+        query: SelectQuery,
+        *,
+        vectorized: bool = False,
+        batch_size: int = DEFAULT_BATCH_SIZE,
+    ) -> str:
         where = query.where
         proj = f" PROJECT ({', '.join(query.columns)})" if query.columns is not None else ""
         if where is None:
+            if vectorized:
+                return f"VECTORIZED SCAN {query.table} (layout={table.layout}, batch_size={batch_size}){proj}"
             return f"TABLE SCAN {query.table} (layout={table.layout}){proj}"
         if isinstance(where, Comparison) and not isinstance(where.value, Parameter) and where.value is not None:
             kind = self.index_manager.kind(query.table, where.field)
@@ -314,19 +345,29 @@ class SmartRetailDB:
                 return f"INDEX LOOKUP {kind} ON {query.table}.{where.field} -> FETCH PAGE/ROW{proj}"
             if kind and where.op in {"<", "<=", ">", ">="}:
                 return f"INDEX RANGE SCAN {kind} ON {query.table}.{where.field} -> FETCH PAGE/ROW{proj}"
+        if vectorized:
+            return (
+                f"VECTORIZED SCAN {query.table} (layout={table.layout}, batch_size={batch_size}) "
+                f"FILTER {format_expr(where)}{proj}"
+            )
         return f"TABLE SCAN {query.table} FILTER {format_expr(where)}{proj}"
 
     def explain(
         self,
         sql: str,
         params: Sequence[Any] | Mapping[str, Any] | None = None,
+        *,
+        vectorized: bool = False,
+        batch_size: int = DEFAULT_BATCH_SIZE,
     ) -> str:
+        if vectorized:
+            validate_batch_size(batch_size)
         query = parse_select(sql)
         if params is not None:
             query = bind_parameters(query, params)
         table = self._get_table(query.table)
         self._validate_query_columns(table, query)
-        return self._format_plan(table, query)
+        return self._format_plan(table, query, vectorized=vectorized, batch_size=batch_size)
 
     def table(self, name: str) -> Table:
         return Table(self, name)

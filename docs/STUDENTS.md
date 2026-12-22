@@ -167,6 +167,37 @@ WHERE (category = 'Gear' AND price >= 20 AND price < 100)
 - **Index fast paths:** A single `=` comparison on an indexed column triggers `INDEX LOOKUP`, and a single `<`, `<=`, `>`, or `>=` comparison triggers `INDEX RANGE SCAN` (then re-checks the fetched row so strict `<`/`>` bounds are exact). Compound `WHERE` clauses fall back to a `TABLE SCAN` that reads only projected + filter columns.
 - **Safety:** Unmatched parentheses, trailing statements (`; DROP TABLE ...`), invalid operators, and `OR 1=1` all raise `ValidationError`.
 
+### Vectorized Query Execution (`src/smartdb/vectorized.py`)
+Normally, a database evaluates `WHERE` conditions one row at a time — calling Python functions once per record. **Vectorized execution** processes a whole batch of rows (default `batch_size = 256`) at once in columnar lists (`RecordBatch`):
+
+```text
+StorageTable.iter_batches(read_cols, batch_size)
+  -> RecordBatch({"price": [10.0, None, 50.0], "in_stock": [True, False, True]}, size=3)
+  -> evaluate_batch_expr(where, batch)  # produces [True, None, False]
+  -> batch.select(mask)                 # keeps only rows where mask[i] is True
+  -> batch.project(output_cols)         # drops extra filter-only columns
+  -> batch.to_rows(output_cols)         # converts surviving rows to dicts
+```
+
+You can turn it on for any `SELECT` scan:
+```python
+rows = db.execute(
+    "SELECT name, price FROM Products WHERE price >= 20 AND in_stock = TRUE",
+    vectorized=True,
+    batch_size=256,
+)
+print(db.explain("SELECT name FROM Products WHERE price >= 20", vectorized=True, batch_size=256))
+# VECTORIZED SCAN Products (layout=column, batch_size=256) FILTER price >= 20 PROJECT (name)
+```
+
+- Always produces the **exact same output** as row-by-row execution (including `NULL` handling and error checks).
+- Works on empty tables, single-row tables, and large multi-page tables in both `row` and `column` layouts.
+- To measure the speedup yourself:
+  ```bash
+  PYTHONPATH=src python benchmarks/benchmark_vectorized.py --records 5000 --batch-sizes 64,256,1024 --repeats 3
+  ```
+  Measured results are saved in `benchmarks/results/m3_vectorized.csv`.
+
 ### Stable Interfaces & Data Models (`src/smartdb/interfaces.py`)
 This file defines the contracts that connect storage, indexes, the query engine, and the ORM:
 
@@ -264,6 +295,7 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 | `tests/test_engine.py` | `SmartRetailDB` persistence, index maintenance on update/delete, index rebuild on open, SQL safety, CLI parsing |
 | `tests/test_orm_and_interfaces.py` | Runtime `Protocol` checks, ORM `Table` CRUD/find/range/batches on both layouts, `QueryResult`, `execute_result()`, error handling |
 | `tests/test_query.py` | `SELECT` projection, comparisons, `IS [NOT] NULL`, `AND`/`OR`/`NOT` precedence, 3-valued `NULL` logic, parameterized queries, index lookups/range scans, invalid query rejection |
+| `tests/test_vectorized.py` | `RecordBatch` operations/validation, 3-valued vectorized filtering, equivalence with row-by-row across empty/large datasets and batch sizes, `explain`/`execute_result`, error handling |
 | `tests/test_workload.py` | 5-table retail workload generator consistency and incremental appends |
 
 ---
