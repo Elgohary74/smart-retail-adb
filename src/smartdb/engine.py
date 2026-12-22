@@ -14,6 +14,7 @@ from .interfaces import (
     TableNotFoundError,
     ValidationError,
 )
+from .explain import QueryPlan, build_query_plan
 from .joins import execute_join, format_join_plan, resolve_join_plan
 from .optimizer import (
     CostBasedOptimizer,
@@ -378,6 +379,16 @@ class SmartRetailDB:
             )
         return f"TABLE SCAN {query.table} FILTER {format_expr(where)}{proj}"
 
+    def explain_plan(
+        self,
+        sql: str,
+        params: Sequence[Any] | Mapping[str, Any] | None = None,
+        *,
+        batch_size: int = DEFAULT_BATCH_SIZE,
+        force_plan: str | None = None,
+    ) -> QueryPlan:
+        return build_query_plan(self, sql, params=params, batch_size=batch_size, force_plan=force_plan)
+
     def explain(
         self,
         sql: str,
@@ -386,7 +397,17 @@ class SmartRetailDB:
         vectorized: bool = False,
         batch_size: int = DEFAULT_BATCH_SIZE,
         join_algorithm: str = "auto",
+        format: str = "summary",
     ) -> str:
+        fmt = format.lower()
+        if fmt == "tree":
+            return self.explain_plan(sql, params=params, batch_size=batch_size).to_tree()
+        if fmt == "json":
+            return self.explain_plan(sql, params=params, batch_size=batch_size).to_json()
+        if fmt != "summary":
+            raise ValidationError(
+                f"Unsupported explain format {format!r}; expected 'summary', 'tree', or 'json'"
+            )
         query = parse_select(sql)
         if params is not None:
             query = bind_parameters(query, params)

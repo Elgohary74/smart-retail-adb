@@ -244,6 +244,30 @@ print(report.optimization.selected.plan_type, report.actual_rows, report.actual_
 
 You can also pass `force_plan="table_scan"` (or `"hash"`, etc.) to compare estimated vs. actual times across plans. Run `PYTHONPATH=src python benchmarks/benchmark_optimizer.py --repeats 3 --seed 42` to reproduce the saved comparison in `benchmarks/results/m3_optimizer.csv`.
 
+### `EXPLAIN` & Query Plan Visualization (`src/smartdb/explain.py`)
+Want to see *how* the database plans to run your query without actually touching any data? Use `db.explain(..., format="tree"|"json")` or `db.explain_plan(sql)`:
+
+```python
+plan = db.explain_plan(
+    "SELECT Orders.order_id, Customers.name "
+    "FROM Orders INNER JOIN Customers ON Orders.customer_id = Customers.customer_id "
+    "WHERE total >= 100"
+)
+print(plan.to_tree())
+plan.export("order_join_plan.json", fmt="json")  # reproducible JSON export
+```
+
+Example output:
+```text
+Projection (columns=['Orders.order_id', 'Customers.name']) [est_rows=59.4, est_cost=8.8]
+└── Filter (predicate=Orders.total >= 100) [est_rows=59.4, est_cost=8.8]
+    └── HashJoin (algorithm=hash, on=Orders.customer_id = Customers.customer_id) [est_rows=59.4, est_cost=8.8]
+        ├── TableScan (table=Orders, layout=row) [est_rows=150.0, est_cost=2.0]
+        └── TableScan (table=Customers, layout=row) [est_rows=200.0, est_cost=2.0]
+```
+
+In the interactive CLI (`smartdb`), you can also type `EXPLAIN SELECT ...;` or `:explain-tree SELECT ...`. Data-modifying commands (`INSERT`, `UPDATE`, `DELETE`, `CREATE`, `DROP`) are rejected safely.
+
 ### Stable Interfaces & Data Models (`src/smartdb/interfaces.py`)
 This file defines the contracts that connect storage, indexes, the query engine, and the ORM:
 
@@ -341,6 +365,7 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 | `tests/test_joins.py` | `nested_loop`, `hash`, `index_nested_loop`, and `auto` `INNER JOIN` equivalence, duplicates, empty inputs, `NULL` exclusion, error cases |
 | `tests/test_optimizer.py` | Stats collection, selectivity estimation, distribution-driven plan selection, `force_plan`, `ExecutionReport`, error cases |
 | `tests/test_engine.py` | `SmartRetailDB` persistence, index maintenance on update/delete, index rebuild on open, SQL safety, CLI parsing |
+| `tests/test_explain.py` | `EXPLAIN` operator trees, join plans, JSON/text reproducibility & export, read-only rejection of DML/DDL |
 | `tests/test_orm_and_interfaces.py` | Runtime `Protocol` checks, ORM `Table` CRUD/find/range/batches on both layouts, `QueryResult`, `execute_result()`, error handling |
 | `tests/test_query.py` | `SELECT` projection, comparisons, `IS [NOT] NULL`, `AND`/`OR`/`NOT` precedence, 3-valued `NULL` logic, parameterized queries, index lookups/range scans, invalid query rejection |
 | `tests/test_vectorized.py` | `RecordBatch` operations/validation, 3-valued vectorized filtering, equivalence with row-by-row across empty/large datasets and batch sizes, `explain`/`execute_result`, error handling |
