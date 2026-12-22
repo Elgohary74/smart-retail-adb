@@ -1,13 +1,17 @@
 """Reproducible benchmark for distributed exact top-k vector search (Issue #19)."""
 from __future__ import annotations
 
+import argparse
 import csv
 import html
 import math
 import random
+import sys
 import tempfile
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from benchmarks.metrics import summarize_timings_ms
 from smartdb import DistributedVectorStore, full_scan_reference
@@ -20,7 +24,21 @@ K = 10
 REPEATS = 5
 
 
-def _write_svg_chart(rows: list[dict[str, object]], out_path: Path) -> None:
+def _parse_ints(raw: str) -> list[int]:
+    values = [int(part.strip()) for part in raw.split(",") if part.strip()]
+    if not values or any(v <= 0 for v in values):
+        raise argparse.ArgumentTypeError("must be comma-separated positive integers")
+    return values
+
+
+def _write_svg_chart(
+    rows: list[dict[str, object]],
+    out_path: Path,
+    *,
+    dataset_size: int = DATASET_SIZE,
+    k: int = K,
+    repeats: int = REPEATS,
+) -> None:
     colors = {"cosine": "#2563eb", "euclidean": "#16a34a"}
     items = [
         (
@@ -40,8 +58,8 @@ def _write_svg_chart(rows: list[dict[str, object]], out_path: Path) -> None:
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
         '<style>text{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;fill:#0f172a}</style>',
         f'<rect width="{width}" height="{height}" fill="#ffffff"/>',
-        '<text x="24" y="34" font-size="18" font-weight="700">M5 Distributed Vector Search: Latency &amp; Throughput (N=600, k=10)</text>',
-        '<text x="24" y="54" font-size="12" fill="#475569">Median wall-clock latency (ms) over 5 measured repeats after 1 warm-up (lower is faster)</text>',
+        f'<text x="24" y="34" font-size="18" font-weight="700">M5 Distributed Vector Search: Latency &amp; Throughput (N={dataset_size}, k={k})</text>',
+        f'<text x="24" y="54" font-size="12" fill="#475569">Median wall-clock latency (ms) over {repeats} measured repeats after 1 warm-up (lower is faster)</text>',
     ]
     for frac in (0.0, 0.25, 0.5, 0.75, 1.0):
         x = chart_x + frac * chart_w
@@ -62,20 +80,31 @@ def _write_svg_chart(rows: list[dict[str, object]], out_path: Path) -> None:
 
 
 def main() -> None:
-    out_csv = Path("benchmarks/results/m5_distributed_vector.csv")
-    out_chart = Path("benchmarks/results/charts/m5_distributed_vector.svg")
+    parser = argparse.ArgumentParser(description="Benchmark distributed exact top-k vector search.")
+    parser.add_argument("--repeats", type=int, default=REPEATS)
+    parser.add_argument("--seed", type=int, default=SEED)
+    parser.add_argument("--dataset-size", type=int, default=DATASET_SIZE)
+    parser.add_argument("--dim", type=int, default=DIM)
+    parser.add_argument("--k", type=int, default=K)
+    parser.add_argument("--nodes", type=_parse_ints, default=[1, 2, 4])
+    parser.add_argument("--output", type=Path, default=Path("benchmarks/results/m5_distributed_vector.csv"))
+    parser.add_argument("--chart", type=Path, default=Path("benchmarks/results/charts/m5_distributed_vector.svg"))
+    args = parser.parse_args()
+
+    out_csv = args.output
+    out_chart = args.chart
     out_csv.parent.mkdir(parents=True, exist_ok=True)
 
-    rng = random.Random(SEED)
-    records = [(f"v-{i:04d}", [rng.uniform(-1.0, 1.0) for _ in range(DIM)]) for i in range(DATASET_SIZE)]
-    query = [rng.uniform(-1.0, 1.0) for _ in range(DIM)]
+    rng = random.Random(args.seed)
+    records = [(f"v-{i:04d}", [rng.uniform(-1.0, 1.0) for _ in range(args.dim)]) for i in range(args.dataset_size)]
+    query = [rng.uniform(-1.0, 1.0) for _ in range(args.dim)]
     expected_by_metric = {
-        m: full_scan_reference(records, query, k=K, metric=m) for m in ("cosine", "euclidean")
+        m: full_scan_reference(records, query, k=args.k, metric=m) for m in ("cosine", "euclidean")
     }
     rows: list[dict[str, object]] = []
 
     with tempfile.TemporaryDirectory() as tmp:
-        for node_count in (1, 2, 4):
+        for node_count in args.nodes:
             transport = InMemoryTransport()
             nodes: dict[str, DatabaseNode] = {}
             for i in range(node_count):
@@ -86,11 +115,11 @@ def main() -> None:
                 nodes[nid] = node
             try:
                 cluster = ShardedCluster(nodes, transport)
-                store = DistributedVectorStore(cluster, "Vecs", dim=DIM)
+                store = DistributedVectorStore(cluster, "Vecs", dim=args.dim)
                 for rid, vec in records:
                     store.add(rid, vec)
                 for metric in ("cosine", "euclidean"):
-                    warm = store.search(query, k=K, metric=metric)
+                    warm = store.search(query, k=args.k, metric=metric)
                     expected = expected_by_metric[metric]
                     ok = (
                         not warm.is_partial
@@ -99,18 +128,18 @@ def main() -> None:
                     )
                     assert ok, f"Mismatch for nodes={node_count}, metric={metric}"
                     samples = []
-                    for _ in range(REPEATS):
+                    for _ in range(args.repeats):
                         t0 = time.perf_counter()
-                        store.search(query, k=K, metric=metric)
+                        store.search(query, k=args.k, metric=metric)
                         samples.append(time.perf_counter() - t0)
                     stats = summarize_timings_ms(samples)
                     qps = round(1000.0 / stats["mean_ms"], 2) if stats["mean_ms"] > 0 else 0.0
                     rows.append({
                         "node_count": node_count,
-                        "dataset_size": DATASET_SIZE,
-                        "dim": DIM,
+                        "dataset_size": args.dataset_size,
+                        "dim": args.dim,
                         "metric": metric,
-                        "k": K,
+                        "k": args.k,
                         **stats,
                         "queries_per_sec": qps,
                         "correctness_ok": ok,
@@ -138,7 +167,7 @@ def main() -> None:
         )
         writer.writeheader()
         writer.writerows(rows)
-    _write_svg_chart(rows, out_chart)
+    _write_svg_chart(rows, out_chart, dataset_size=args.dataset_size, k=args.k, repeats=args.repeats)
     print(f"Wrote {len(rows)} rows to {out_csv} and chart to {out_chart}")
 
 

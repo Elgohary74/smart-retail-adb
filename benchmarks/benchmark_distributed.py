@@ -1,11 +1,15 @@
 """Reproducible benchmark for M5 sharding, Raft replication, failover, and 2PC."""
 from __future__ import annotations
 
+import argparse
 import csv
 import html
+import sys
 import tempfile
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from benchmarks.metrics import summarize_timings_ms, write_environment_json
 from smartdb import SmartRetailDB
@@ -41,12 +45,12 @@ def _make_row(suite: str, variant: str, nodes: int, ops: int, samples: list[floa
     }
 
 
-def bench_sharding() -> list[dict[str, object]]:
+def bench_sharding(*, repeats: int = REPEATS, shard_ops: int = SHARD_OPS) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
     for count in (1, 2, 4):
         write_samples, read_samples = [], []
         ok = True
-        for run in range(REPEATS + 1):  # 1 warm-up + REPEATS
+        for run in range(repeats + 1):  # 1 warm-up + repeats
             with tempfile.TemporaryDirectory() as tmp:
                 transport = InMemoryTransport()
                 nodes: dict[str, DatabaseNode] = {}
@@ -60,17 +64,17 @@ def bench_sharding() -> list[dict[str, object]]:
                     cluster = ShardedCluster(nodes, transport)
                     cluster.create_table("Products", [("product_id", "INT"), ("name", "STR"), ("price", "FLOAT")])
                     t0 = time.perf_counter()
-                    for pid in range(SHARD_OPS):
+                    for pid in range(shard_ops):
                         cluster.insert("Products", {"product_id": pid, "name": f"P{pid}", "price": float(pid)})
                     w_elapsed = time.perf_counter() - t0
 
                     t1 = time.perf_counter()
                     found = 0
-                    for pid in range(SHARD_OPS):
+                    for pid in range(shard_ops):
                         if cluster.get("Products", pid):
                             found += 1
                     r_elapsed = time.perf_counter() - t1
-                    if found != SHARD_OPS:
+                    if found != shard_ops:
                         ok = False
                     if run > 0:
                         write_samples.append(w_elapsed)
@@ -79,17 +83,17 @@ def bench_sharding() -> list[dict[str, object]]:
                     for node in nodes.values():
                         node.stop()
         assert ok, f"Sharding correctness failed for nodes={count}"
-        rows.append(_make_row("sharding_write", f"{count}_nodes", count, SHARD_OPS, write_samples, ok))
-        rows.append(_make_row("sharding_read", f"{count}_nodes", count, SHARD_OPS, read_samples, ok))
+        rows.append(_make_row("sharding_write", f"{count}_nodes", count, shard_ops, write_samples, ok))
+        rows.append(_make_row("sharding_read", f"{count}_nodes", count, shard_ops, read_samples, ok))
     return rows
 
 
-def bench_raft() -> list[dict[str, object]]:
+def bench_raft(*, repeats: int = REPEATS, raft_writes: int = RAFT_WRITES) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
     for size in (3, 5):
         samples = []
         ok = True
-        for run in range(REPEATS + 1):
+        for run in range(repeats + 1):
             with tempfile.TemporaryDirectory() as tmp:
                 transport = InMemoryTransport()
                 ids = [f"r{i}" for i in range(size)]
@@ -108,11 +112,11 @@ def bench_raft() -> list[dict[str, object]]:
                         "fields": [("product_id", "INT"), ("name", "STR")],
                     })
                     t0 = time.perf_counter()
-                    for pid in range(RAFT_WRITES):
+                    for pid in range(raft_writes):
                         cluster.submit({"op": "insert", "table": "Products", "record": {"product_id": pid, "name": f"P{pid}"}})
                     elapsed = time.perf_counter() - t0
                     counts = [len(rn.db_node.db.execute("SELECT * FROM Products")) for rn in rnodes]  # type: ignore[union-attr]
-                    if counts != [RAFT_WRITES] * size:
+                    if counts != [raft_writes] * size:
                         ok = False
                     if run > 0:
                         samples.append(elapsed)
@@ -120,12 +124,12 @@ def bench_raft() -> list[dict[str, object]]:
                     for rn in rnodes:
                         rn.db_node.stop()
         assert ok, f"Raft replication mismatch for size={size}"
-        rows.append(_make_row("raft_replication", f"{size}_replicas", size, RAFT_WRITES, samples, ok))
+        rows.append(_make_row("raft_replication", f"{size}_replicas", size, raft_writes, samples, ok))
 
     # Leader failover + post-failover write + old leader restart catch-up
     fail_samples = []
     ok = True
-    for run in range(REPEATS + 1):
+    for run in range(repeats + 1):
         with tempfile.TemporaryDirectory() as tmp:
             transport = InMemoryTransport()
             ids = ["r0", "r1", "r2"]
@@ -164,10 +168,10 @@ def bench_raft() -> list[dict[str, object]]:
     return rows
 
 
-def bench_2pc() -> list[dict[str, object]]:
+def bench_2pc(*, repeats: int = REPEATS, txn_count: int = TXN_COUNT) -> list[dict[str, object]]:
     local_samples, tpc_samples, rec_samples = [], [], []
     ok = True
-    for run in range(REPEATS + 1):
+    for run in range(repeats + 1):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             # Single-node baseline
@@ -175,12 +179,12 @@ def bench_2pc() -> list[dict[str, object]]:
                 db.create_table("Orders", [("order_id", "INT"), ("status", "STR")])
                 db.create_table("Inventory", [("product_id", "INT"), ("qty", "INT")])
                 t0 = time.perf_counter()
-                for i in range(TXN_COUNT):
+                for i in range(txn_count):
                     with db.begin() as tx:
                         tx.insert("Orders", {"order_id": i, "status": "NEW"})
                         tx.insert("Inventory", {"product_id": i, "qty": 10})
                 l_elapsed = time.perf_counter() - t0
-                if len(db.execute("SELECT * FROM Orders")) != TXN_COUNT:
+                if len(db.execute("SELECT * FROM Orders")) != txn_count:
                     ok = False
 
             # Two-shard 2PC + crash recovery
@@ -201,7 +205,7 @@ def bench_2pc() -> list[dict[str, object]]:
                 coord = TwoPhaseCommitCoordinator(cluster, log_dir=base / "coord", max_retries=1)
 
                 t1 = time.perf_counter()
-                for i in range(TXN_COUNT):
+                for i in range(txn_count):
                     res = coord.execute({
                         "s0": [{"op": "insert", "table": "Orders", "record": {"order_id": i, "status": "NEW"}}],
                         "s1": [{"op": "insert", "table": "Inventory", "record": {"product_id": i, "qty": 10}}],
@@ -226,7 +230,7 @@ def bench_2pc() -> list[dict[str, object]]:
                 rec_elapsed = time.perf_counter() - t2
                 if not rec or rec[0].state != "COMMITTED":
                     ok = False
-                if len(nodes["s0"].db.execute("SELECT * FROM Orders")) != TXN_COUNT + 1:  # type: ignore[union-attr]
+                if len(nodes["s0"].db.execute("SELECT * FROM Orders")) != txn_count + 1:  # type: ignore[union-attr]
                     ok = False
             finally:
                 for node in nodes.values():
@@ -239,8 +243,8 @@ def bench_2pc() -> list[dict[str, object]]:
 
     assert ok, "2PC benchmark verification failed"
     return [
-        _make_row("txn_2pc_vs_local", "local_1_node", 1, TXN_COUNT, local_samples, ok),
-        _make_row("txn_2pc_vs_local", "2pc_2_shards", 2, TXN_COUNT, tpc_samples, ok),
+        _make_row("txn_2pc_vs_local", "local_1_node", 1, txn_count, local_samples, ok),
+        _make_row("txn_2pc_vs_local", "2pc_2_shards", 2, txn_count, tpc_samples, ok),
         _make_row("txn_2pc_recovery", "crash_after_commit", 2, 1, rec_samples, ok),
     ]
 
@@ -294,12 +298,26 @@ def _write_svg_chart(rows: list[dict[str, object]], out_path: Path) -> None:
 
 
 def main() -> None:
-    out_csv = Path("benchmarks/results/m5_distributed.csv")
-    out_chart = Path("benchmarks/results/charts/m5_distributed_latency.svg")
-    out_csv.parent.mkdir(parents=True, exist_ok=True)
-    write_environment_json("benchmarks/results/m5_environment.json")
+    parser = argparse.ArgumentParser(description="Benchmark M5 sharding, Raft, failover, and 2PC.")
+    parser.add_argument("--repeats", type=int, default=REPEATS)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--shard-ops", type=int, default=SHARD_OPS)
+    parser.add_argument("--raft-writes", type=int, default=RAFT_WRITES)
+    parser.add_argument("--txn-count", type=int, default=TXN_COUNT)
+    parser.add_argument("--output", type=Path, default=Path("benchmarks/results/m5_distributed.csv"))
+    parser.add_argument("--chart", type=Path, default=Path("benchmarks/results/charts/m5_distributed_latency.svg"))
+    args = parser.parse_args()
 
-    rows = bench_sharding() + bench_raft() + bench_2pc()
+    out_csv = args.output
+    out_chart = args.chart
+    out_csv.parent.mkdir(parents=True, exist_ok=True)
+    write_environment_json(out_csv.parent / "m5_environment.json")
+
+    rows = (
+        bench_sharding(repeats=args.repeats, shard_ops=args.shard_ops)
+        + bench_raft(repeats=args.repeats, raft_writes=args.raft_writes)
+        + bench_2pc(repeats=args.repeats, txn_count=args.txn_count)
+    )
     with out_csv.open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
         writer.writeheader()
