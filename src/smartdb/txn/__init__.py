@@ -7,6 +7,7 @@ from .errors import (
     TransactionStateError,
     WriteConflictError,
 )
+from .lock_manager import LockManager, LockMode
 from .manager import Isolation, Transaction, TransactionManager, TxnState
 from .versions import Snapshot, VersionStore
 from .wal import WriteAheadLog
@@ -14,6 +15,8 @@ from .wal import WriteAheadLog
 __all__ = [
     "DeadlockError",
     "Isolation",
+    "LockManager",
+    "LockMode",
     "LockTimeoutError",
     "SimulatedCrash",
     "Snapshot",

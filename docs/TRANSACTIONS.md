@@ -87,3 +87,15 @@ Updating or deleting a row whose `xmax` is already set by another transaction ra
   4. **Index rebuild:** rebuilds secondary indexes from the recovered tables so tables and indexes stay consistent.
 * **Simplifications from full ARIES:** record-level (physiological) redo/undo with idempotent apply instead of byte-level pageLSN diffs; checkpoints flush dirty pages rather than maintaining a separate Dirty Page Table across restarts.
 * **Crash injection:** `db.txn.crash_points` supports `before_commit_record`, `after_commit_record_unflushed`, `after_commit_before_data_flush`, `mid_checkpoint`, and `during_recovery_undo`.
+## 4. Lock Manager and Deadlock Detection (issue #12)
+
+`lock_manager.py` implements Strict Two-Phase Locking (**Strict 2PL**) with **Shared (`S`)** and **Exclusive (`X`)** lock modes on table (`("table", name)`) and row (`("row", name, locator)`) resources:
+
+| Held \ Requested | `S` | `X` |
+| --- | --- | --- |
+| `S` | Compatible | Conflict (wait) |
+| `X` | Conflict (wait) | Conflict (wait) |
+
+* **Re-entrancy & upgrades:** a transaction holding `X` may re-acquire `S`/`X` without waiting; holding `S` and requesting `X` upgrades immediately when sole holder or waits with upgrade priority.
+* **Deadlock detection:** whenever a thread blocks, `LockManager` builds the **wait-for graph** (`waiter -> blockers`) and runs DFS cycle detection. If a cycle is found, the **youngest** transaction (largest `xid`) is chosen as the victim, receives `DeadlockError`, is automatically rolled back, and releases all locks so the remaining transactions finish.
+* **Timeouts:** lock waits default to 5s and raise `LockTimeoutError` if exceeded.

@@ -2,15 +2,17 @@
 from __future__ import annotations
 
 import enum
+import threading
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 from ..interfaces import RecordNotFoundError, ValidationError
 from ..query import bind_parameters, evaluate_where, parse_select
+from . import recovery
 from . import wal as walmod
-from .errors import SimulatedCrash, TransactionStateError, WriteConflictError
+from .errors import DeadlockError, SimulatedCrash, TransactionStateError, WriteConflictError
+from .lock_manager import LockManager, LockMode, ResourceKey
 from .versions import Snapshot, VersionStore
 from .wal import WriteAheadLog
-from . import recovery
 
 if TYPE_CHECKING:  # pragma: no cover
     from ..engine import SmartRetailDB
@@ -53,6 +55,7 @@ class Transaction:
         self.manager = manager
         self.xid = xid
         self.isolation = isolation
+        self.thread_id = threading.get_ident()
         self.state = TxnState.ACTIVE
         # Undo information, newest last: (kind, table, locator, prev_lsn) where kind
         # is "insert" or "delete" and prev_lsn is the transaction's previous log record.
@@ -80,6 +83,8 @@ class Transaction:
     # -- reads -------------------------------------------------------------
     def get(self, table: str, locator: Locator) -> dict[str, Any]:
         self._require_active()
+        if self.isolation is Isolation.SERIALIZABLE:
+            self.manager.acquire_lock(self, ("table", table), LockMode.S)
         with self._guard():
             snap = self._statement_snapshot()
             loc = (int(locator[0]), int(locator[1]))
@@ -96,6 +101,8 @@ class Transaction:
     ) -> list[tuple[Locator, dict[str, Any]]]:
         """Return ``[(locator, record)]`` of rows visible to this transaction."""
         self._require_active()
+        if self.isolation is Isolation.SERIALIZABLE:
+            self.manager.acquire_lock(self, ("table", table), LockMode.S)
         with self._guard():
             snap = self._statement_snapshot()
             return self.manager.visible_rows(table, where, params, snap)
@@ -106,19 +113,28 @@ class Transaction:
     # -- writes ------------------------------------------------------------
     def insert(self, table: str, record: dict[str, Any]) -> Locator:
         self._require_active()
+        if self.isolation is Isolation.SERIALIZABLE:
+            self.manager.acquire_lock(self, ("table", table), LockMode.X)
         with self._guard():
             return self.manager.write_insert(self, table, record)
 
     def delete(self, table: str, locator: Locator) -> None:
         self._require_active()
+        loc = (int(locator[0]), int(locator[1]))
+        if self.isolation is Isolation.SERIALIZABLE:
+            self.manager.acquire_lock(self, ("table", table), LockMode.X)
+        self.manager.acquire_lock(self, ("row", table, loc), LockMode.X)
         with self._guard():
-            self.manager.write_delete(self, table, (int(locator[0]), int(locator[1])))
+            self.manager.write_delete(self, table, loc)
 
     def update(self, table: str, locator: Locator, record: dict[str, Any]) -> Locator:
         """Replace a row: the old version is closed and a new version is inserted."""
         self._require_active()
+        loc = (int(locator[0]), int(locator[1]))
+        if self.isolation is Isolation.SERIALIZABLE:
+            self.manager.acquire_lock(self, ("table", table), LockMode.X)
+        self.manager.acquire_lock(self, ("row", table, loc), LockMode.X)
         with self._guard():
-            loc = (int(locator[0]), int(locator[1]))
             self.manager.write_delete(self, table, loc)
             return self.manager.write_insert(self, table, record)
 
@@ -185,6 +201,7 @@ class TransactionManager:
         self.commit_seq = 0  # number of commits so far
         self.commit_order: dict[int, int] = {}  # xid -> commit sequence number
         self.active: dict[int, Transaction] = {}
+        self.locks = LockManager()
         # Write-ahead logging and recovery (see recovery.py).
         self.wal = WriteAheadLog(db.directory / "wal.log", sync=wal_sync)
         self.meta_path = db.directory / "txn_meta.json"
@@ -229,6 +246,23 @@ class TransactionManager:
     def checkpoint(self) -> None:
         recovery.checkpoint(self)
 
+    def acquire_lock(self, txn: Transaction, resource: ResourceKey, mode: LockMode) -> None:
+        """Acquire a lock under strict 2PL. Auto-aborts ``txn`` if chosen as deadlock victim."""
+        # Avoid self-blocking when two transactions are interleaved on the same thread.
+        if resource[0] == "row":
+            cur_tid = threading.get_ident()
+            for other_xid, other_txn in list(self.active.items()):
+                if other_xid != txn.xid and other_txn.thread_id == cur_tid:
+                    if resource in self.locks.held_locks(other_xid):
+                        raise WriteConflictError(
+                            f"Row {resource[2]} of {resource[1]!r} is locked by transaction {other_xid}"
+                        )
+        try:
+            self.locks.acquire(txn.xid, resource, mode)
+        except DeadlockError:
+            txn.rollback()
+            raise
+
     def finish_commit(self, txn: Transaction) -> None:
         if txn.began:  # read-only transactions write nothing to the log
             self.crash("before_commit_record")
@@ -241,6 +275,7 @@ class TransactionManager:
         self.active.pop(txn.xid, None)
         txn.state = TxnState.COMMITTED
         txn.write_set.clear()
+        self.locks.release_all(txn.xid)
 
     def finish_rollback(self, txn: Transaction) -> None:
         """Undo the write set newest-first so the logical state is restored."""
@@ -256,6 +291,7 @@ class TransactionManager:
         txn.write_set.clear()
         self.active.pop(txn.xid, None)
         txn.state = TxnState.ABORTED
+        self.locks.release_all(txn.xid)
 
     def undo_operation(self, kind: str, table: str, locator: Locator) -> None:
         if kind == "insert":
