@@ -6,8 +6,11 @@ from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 from ..interfaces import RecordNotFoundError, ValidationError
 from ..query import bind_parameters, evaluate_where, parse_select
-from .errors import TransactionStateError, WriteConflictError
+from . import wal as walmod
+from .errors import SimulatedCrash, TransactionStateError, WriteConflictError
 from .versions import Snapshot, VersionStore
+from .wal import WriteAheadLog
+from . import recovery
 
 if TYPE_CHECKING:  # pragma: no cover
     from ..engine import SmartRetailDB
@@ -51,8 +54,12 @@ class Transaction:
         self.xid = xid
         self.isolation = isolation
         self.state = TxnState.ACTIVE
-        # Undo information, newest last: ("insert"|"delete", table, locator).
-        self.write_set: list[tuple[str, str, Locator]] = []
+        # Undo information, newest last: (kind, table, locator, prev_lsn) where kind
+        # is "insert" or "delete" and prev_lsn is the transaction's previous log record.
+        self.write_set: list[tuple[str, str, Locator, int]] = []
+        self.began = False  # BEGIN is logged lazily, at the first write
+        self.last_lsn = 0
+        self.last_prev = 0
         self.snapshot: Snapshot = manager.take_snapshot(xid)
 
     # -- helpers -----------------------------------------------------------
@@ -164,13 +171,31 @@ class Transaction:
 class TransactionManager:
     """Owns transaction ids, version metadata and the active-transaction table."""
 
-    def __init__(self, db: "SmartRetailDB"):
+    def __init__(
+        self,
+        db: "SmartRetailDB",
+        *,
+        wal_sync: bool = True,
+        crash_points: set[str] | None = None,
+    ):
         self.db = db
+        self._closed = False
         self.versions = VersionStore()
         self.next_xid = 1
         self.commit_seq = 0  # number of commits so far
         self.commit_order: dict[int, int] = {}  # xid -> commit sequence number
         self.active: dict[int, Transaction] = {}
+        # Write-ahead logging and recovery (see recovery.py).
+        self.wal = WriteAheadLog(db.directory / "wal.log", sync=wal_sync)
+        self.meta_path = db.directory / "txn_meta.json"
+        self.crash_points: set[str] = set(crash_points) if crash_points else set()
+        self.last_recovery: dict[str, Any] = {}
+        db.pool.before_write = self.wal.flush  # the write-ahead rule
+        try:
+            recovery.recover(self)
+        except SimulatedCrash:
+            self.wal.abandon()
+            raise
 
     # -- lifecycle -----------------------------------------------------------
     def begin(self, isolation: Isolation | str = Isolation.REPEATABLE_READ) -> Transaction:
@@ -185,7 +210,32 @@ class TransactionManager:
     def take_snapshot(self, xid: int) -> Snapshot:
         return Snapshot(seq=self.commit_seq, xid=xid)
 
+    # -- logging helpers --------------------------------------------------------
+    def crash(self, point: str) -> None:
+        """Crash-injection hook: raises ``SimulatedCrash`` if ``point`` is armed."""
+        if point in self.crash_points:
+            raise SimulatedCrash(point)
+
+    def log(self, txn: Transaction, rtype: str, **fields: Any) -> int:
+        """Append a log record for ``txn`` (BEGIN is written before its first record)."""
+        if not txn.began:
+            txn.last_lsn = self.wal.append({"type": walmod.BEGIN, "xid": txn.xid, "prev": 0})
+            txn.began = True
+        lsn = self.wal.append({"type": rtype, "xid": txn.xid, "prev": txn.last_lsn, **fields})
+        txn.last_prev = txn.last_lsn  # the record before this one (undo chain)
+        txn.last_lsn = lsn
+        return lsn
+
+    def checkpoint(self) -> None:
+        recovery.checkpoint(self)
+
     def finish_commit(self, txn: Transaction) -> None:
+        if txn.began:  # read-only transactions write nothing to the log
+            self.crash("before_commit_record")
+            self.log(txn, walmod.COMMIT)
+            self.crash("after_commit_record_unflushed")
+            self.wal.flush()  # force-log-at-commit: the transaction is durable from here
+            self.crash("after_commit_before_data_flush")
         self.commit_seq += 1
         self.commit_order[txn.xid] = self.commit_seq
         self.active.pop(txn.xid, None)
@@ -194,8 +244,15 @@ class TransactionManager:
 
     def finish_rollback(self, txn: Transaction) -> None:
         """Undo the write set newest-first so the logical state is restored."""
-        for kind, table, locator in reversed(txn.write_set):
+        if txn.began:
+            self.log(txn, walmod.ABORT)
+        for kind, table, locator, prev in reversed(txn.write_set):
             self.undo_operation(kind, table, locator)
+            if txn.began:
+                action = "undo_insert" if kind == "insert" else "undo_delete"
+                self.log(txn, walmod.CLR, action=action, table=table, loc=list(locator), undo_next=prev)
+        if txn.began:
+            self.log(txn, walmod.END)
         txn.write_set.clear()
         self.active.pop(txn.xid, None)
         txn.state = TxnState.ABORTED
@@ -211,8 +268,21 @@ class TransactionManager:
             self.versions.clear_xmax(table, locator)
 
     def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
         for txn in list(self.active.values()):
             txn.rollback()
+        self.wal.flush()
+        self.db.pool.flush()
+        recovery._save_meta(self, checkpoint_lsn=self.wal.flushed_lsn)
+        self.wal.close()
+
+    def abandon(self) -> None:
+        """Simulate an abrupt crash: drop unflushed WAL tail without rolling back."""
+        self._closed = True
+        self.active.clear()
+        self.wal.abandon()
 
     # -- version cleanup -----------------------------------------------------
     def oldest_snapshot_seq(self) -> int:
@@ -298,7 +368,9 @@ class TransactionManager:
         self.db._get_table(self.db._normal_name(table))
         locator = self.db.insert(table, record)  # validates, writes page + indexes
         self.versions.add_insert(table, locator, txn.xid)
-        txn.write_set.append(("insert", table, locator))
+        record_as_stored = self.db.tables[table].get_record(locator)
+        self.log(txn, walmod.INSERT, table=table, loc=list(locator), rec=record_as_stored)
+        txn.write_set.append(("insert", table, locator, txn.last_prev))
         return locator
 
     def write_delete(self, txn: Transaction, table: str, locator: Locator) -> None:
@@ -312,4 +384,5 @@ class TransactionManager:
                 f"Row {locator} of {table!r} was changed by transaction {xmax}"
             )
         self.versions.set_xmax(table, locator, txn.xid)
-        txn.write_set.append(("delete", table, locator))
+        self.log(txn, walmod.DELETE, table=table, loc=list(locator))
+        txn.write_set.append(("delete", table, locator, txn.last_prev))

@@ -72,3 +72,18 @@ Updating or deleting a row whose `xmax` is already set by another transaction ra
 ### Version cleanup
 
 `db.vacuum()` removes a version only when its `xmax` committed at or before the oldest snapshot still in use (REPEATABLE READ / SERIALIZABLE transactions pin their snapshot; READ COMMITTED does not). Versions deleted by still-running transactions are never touched. Index entries of removed versions are removed with them. Commit-number bookkeeping at or below that horizon is pruned too.
+## 3. Write-Ahead Logging and ARIES Recovery (issue #11)
+
+`wal.py` stores length-prefixed, CRC32-checksummed JSON records in `<db>/wal.log`. Every record gets a monotonically increasing **LSN** (`1, 2, ...`) and links back to the transaction's previous record via `prev`.
+
+* **Record types:** `BEGIN`, `INSERT`, `DELETE`, `COMMIT`, `ABORT`, `CLR`, `END`, `CHECKPOINT`.
+* **Write-Ahead Rule (WAL):** `BufferPool.before_write` is wired to `wal.flush()`, so any dirty page eviction or flush forces the WAL buffer to disk (`flush` + `os.fsync`) *before* the data page is written.
+* **Force-log-at-commit, Steal / No-Force:** `commit()` appends `COMMIT` and flushes the WAL; data pages may stay dirty in the buffer pool (No-Force) or be evicted before commit (Steal).
+* **Checkpoints (`db.checkpoint()`):** logs `CHECKPOINT(active_txns, next_xid)`, flushes the WAL and all dirty buffer pool frames, and atomically writes `txn_meta.json`.
+* **ARIES 3-Phase Recovery (`recovery.py`):** runs automatically when opening `SmartRetailDB`:
+  1. **Analysis:** starts at the last `CHECKPOINT` (or LSN 1), rebuilds the active transaction table, and identifies **loser** transactions (active without `COMMIT` or `END`).
+  2. **Redo (Repeating History):** replays `INSERT`, `DELETE`, and `CLR` records from after the last checkpoint using idempotent `redo_insert`/`redo_delete` on both `RowLayout` and `ColumnLayout`.
+  3. **Undo:** rolls back losers in reverse LSN order, writing **CLRs** (`undo_next`) and `END` records so a crash *during* recovery resumes cleanly.
+  4. **Index rebuild:** rebuilds secondary indexes from the recovered tables so tables and indexes stay consistent.
+* **Simplifications from full ARIES:** record-level (physiological) redo/undo with idempotent apply instead of byte-level pageLSN diffs; checkpoints flush dirty pages rather than maintaining a separate Dirty Page Table across restarts.
+* **Crash injection:** `db.txn.crash_points` supports `before_commit_record`, `after_commit_record_unflushed`, `after_commit_before_data_flush`, `mid_checkpoint`, and `during_recovery_undo`.

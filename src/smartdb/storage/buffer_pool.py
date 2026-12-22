@@ -44,6 +44,9 @@ class BufferPool:
         self._frames: OrderedDict[FrameKey, bytes] = OrderedDict()
         self._dirty: set[FrameKey] = set()
         self._pins: dict[FrameKey, int] = {}
+        # Write-ahead hook: called before any dirty page is written to disk so the
+        # transaction log can be made durable first (the WAL rule).
+        self.before_write = None
         self.stats = BufferStats()
         if backend is not None:
             self.register_backend(DEFAULT_STREAM, backend)
@@ -96,6 +99,8 @@ class BufferPool:
         data = self._frames.pop(victim)
         self._pins.pop(victim, None)
         if victim in self._dirty:
+            if self.before_write is not None:
+                self.before_write()
             self._get_backend(victim[0]).write_page(victim[1], data)
             self.stats.disk_writes += 1
             self._dirty.remove(victim)
@@ -155,6 +160,8 @@ class BufferPool:
             key for key in list(self._dirty)
             if stream_id is None or key[0] == stream_id
         ]
+        if keys and self.before_write is not None:
+            self.before_write()
         for key in keys:
             self._get_backend(key[0]).write_page(key[1], self._frames[key])
             self.stats.disk_writes += 1
@@ -166,6 +173,14 @@ class BufferPool:
         finally:
             for backend in self._backends.values():
                 backend.close()
+
+    def abandon(self) -> None:
+        """Simulate a crash: drop every cached page (including dirty ones) without writing."""
+        self._frames.clear()
+        self._dirty.clear()
+        self._pins.clear()
+        for backend in self._backends.values():
+            backend.close()
 
     def snapshot(self) -> dict[str, float | int | str]:
         return {

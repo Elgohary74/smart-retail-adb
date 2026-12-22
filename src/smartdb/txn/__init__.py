@@ -9,6 +9,7 @@ from .errors import (
 )
 from .manager import Isolation, Transaction, TransactionManager, TxnState
 from .versions import Snapshot, VersionStore
+from .wal import WriteAheadLog
 
 __all__ = [
     "DeadlockError",
@@ -22,5 +23,6 @@ __all__ = [
     "TransactionStateError",
     "TxnState",
     "VersionStore",
+    "WriteAheadLog",
     "WriteConflictError",
 ]

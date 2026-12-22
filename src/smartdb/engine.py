@@ -52,6 +52,8 @@ class SmartRetailDB:
         backend_kind: str = "page",
         encrypt_page=None,
         decrypt_page=None,
+        wal_sync: bool = True,
+        crash_points: set[str] | None = None,
     ):
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
@@ -71,7 +73,11 @@ class SmartRetailDB:
         self._load_catalog()
         self._open_tables()
         self._load_indexes()
-        self.txn = TransactionManager(self)
+        try:
+            self.txn = TransactionManager(self, wal_sync=wal_sync, crash_points=crash_points)
+        except Exception:
+            self.pool.abandon()
+            raise
 
     @staticmethod
     def _normal_name(name: str) -> str:
@@ -474,6 +480,15 @@ class SmartRetailDB:
     def begin(self, isolation: Isolation | str = Isolation.REPEATABLE_READ) -> Transaction:
         """Start a transaction. Use as ``with db.begin() as tx:`` (commit/rollback automatic)."""
         return self.txn.begin(isolation)
+
+    def checkpoint(self) -> int:
+        """Flush WAL and dirty pages, record a CHECKPOINT, and persist MVCC metadata."""
+        return self.txn.checkpoint()
+
+    def simulate_crash(self) -> None:
+        """Abruptly drop unflushed WAL and dirty buffer pool pages without clean close."""
+        self.txn.abandon()
+        self.pool.abandon()
 
     def vacuum(self) -> int:
         """Remove row versions that no running transaction can see; returns the count."""

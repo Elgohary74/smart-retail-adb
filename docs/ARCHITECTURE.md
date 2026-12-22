@@ -798,3 +798,4 @@ Full design, isolation matrix and recovery procedure: [TRANSACTIONS.md](TRANSACT
 
 - **Issue #9 (lifecycle):** `db.begin()` returns a `Transaction` (ACTIVE -> COMMITTED / ABORTED). Writes append to a per-transaction write set; rollback undoes it newest-first. Rows get `xmin`/`xmax` metadata kept in `VersionStore` so uncommitted data is invisible to other transactions.
 - **Issue #10 (MVCC):** snapshots `(seq, xid)`, READ COMMITTED (per-statement snapshot) and REPEATABLE READ (per-transaction snapshot), first-updater-wins `WriteConflictError`, and `db.vacuum()` that only drops versions older than every active snapshot.
+- **Issue #11 (WAL & ARIES recovery):** `wal.py` (CRC32-framed JSONL with LSNs and `fsync`), `BufferPool.before_write` WAL hook, `recovery.py` (checkpoints + ARIES Analysis/Redo/Undo with CLRs and idempotent `redo_insert`/`redo_delete`), and crash-injection hooks.
