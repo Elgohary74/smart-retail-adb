@@ -314,7 +314,13 @@ class SmartRetailDB:
     ) -> list[dict[str, Any]]:
         query = bind_parameters(parse_select(sql), params)
         if query.join is not None:
-            _, rows, _ = execute_join(self, query, join_algorithm=join_algorithm)
+            _, rows, _ = execute_join(
+                self,
+                query,
+                join_algorithm=join_algorithm,
+                vectorized=vectorized,
+                batch_size=batch_size,
+            )
             return rows
         table = self._get_table(query.table)
         output_cols = self._validate_query_columns(table, query)
@@ -333,7 +339,13 @@ class SmartRetailDB:
     ) -> QueryResult:
         query = bind_parameters(parse_select(sql), params)
         if query.join is not None:
-            output_cols, rows, plan = execute_join(self, query, join_algorithm=join_algorithm)
+            output_cols, rows, plan = execute_join(
+                self,
+                query,
+                join_algorithm=join_algorithm,
+                vectorized=vectorized,
+                batch_size=batch_size,
+            )
             return QueryResult(
                 columns=output_cols,
                 rows=rows,
@@ -412,7 +424,13 @@ class SmartRetailDB:
         if params is not None:
             query = bind_parameters(query, params)
         if query.join is not None:
-            return format_join_plan(resolve_join_plan(self, query, join_algorithm=join_algorithm))
+            if vectorized:
+                validate_batch_size(batch_size)
+            return format_join_plan(
+                resolve_join_plan(self, query, join_algorithm=join_algorithm),
+                vectorized=vectorized,
+                batch_size=batch_size,
+            )
         if vectorized:
             validate_batch_size(batch_size)
         table = self._get_table(query.table)

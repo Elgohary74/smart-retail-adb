@@ -21,6 +21,7 @@ from .query import (
     evaluate_where,
     format_expr,
 )
+from .vectorized import DEFAULT_BATCH_SIZE, validate_batch_size
 
 if TYPE_CHECKING:
     from .engine import SmartRetailDB
@@ -84,6 +85,59 @@ def hash_join(
         for rrow in buckets.get(_hash_key(lval), ()):
             if _join_keys_equal(lval, rrow.get(right_key)):
                 matches.append((lrow, rrow))
+    return matches
+
+
+def vectorized_hash_join(
+    left_table: TableStorageProtocol,
+    right_table: TableStorageProtocol,
+    left_key: str,
+    right_key: str,
+    left_cols: Sequence[str] | None = None,
+    right_cols: Sequence[str] | None = None,
+    batch_size: int = DEFAULT_BATCH_SIZE,
+) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """Batch-oriented hash INNER JOIN streaming columnar batches from iter_batches()."""
+    validate_batch_size(batch_size)
+    r_cols = list(right_cols) if right_cols is not None else list(right_table.fields)
+    if right_key not in r_cols:
+        r_cols.append(right_key)
+    l_cols = list(left_cols) if left_cols is not None else list(left_table.fields)
+    if left_key not in l_cols:
+        l_cols.append(left_key)
+
+    buckets: dict[tuple[bool, Any], list[dict[str, Any]]] = {}
+    for rbatch in right_table.iter_batches(columns=r_cols, batch_size=batch_size):
+        rkeys = rbatch.get(right_key, [])
+        if not rkeys:
+            continue
+        rvecs = [rbatch[col] for col in r_cols]
+        for idx, rval in enumerate(rkeys):
+            if rval is None:
+                continue
+            rrow = {col: rvecs[c_idx][idx] for c_idx, col in enumerate(r_cols)}
+            buckets.setdefault(_hash_key(rval), []).append(rrow)
+
+    if not buckets:
+        return []
+
+    matches: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    for lbatch in left_table.iter_batches(columns=l_cols, batch_size=batch_size):
+        lkeys = lbatch.get(left_key, [])
+        if not lkeys:
+            continue
+        lvecs = [lbatch[col] for col in l_cols]
+        # Probe the key vector first; materialize left row dicts only on hits.
+        for idx, lval in enumerate(lkeys):
+            if lval is None:
+                continue
+            bucket = buckets.get(_hash_key(lval))
+            if not bucket:
+                continue
+            lrow = {col: lvecs[c_idx][idx] for c_idx, col in enumerate(l_cols)}
+            for rrow in bucket:
+                if _join_keys_equal(lval, rrow.get(right_key)):
+                    matches.append((lrow, rrow))
     return matches
 
 
@@ -288,12 +342,17 @@ def resolve_join_plan(
     )
 
 
-def format_join_plan(plan: JoinPlan) -> str:
+def format_join_plan(
+    plan: JoinPlan,
+    *,
+    vectorized: bool = False,
+    batch_size: int = DEFAULT_BATCH_SIZE,
+) -> str:
     """Format a readable EXPLAIN plan string for a resolved INNER JOIN."""
     if plan.algorithm == "nested_loop":
         label = "NESTED LOOP JOIN"
     elif plan.algorithm == "hash":
-        label = "HASH JOIN"
+        label = f"VECTORIZED HASH JOIN (batch_size={batch_size})" if vectorized else "HASH JOIN"
     else:
         idx = f" ({plan.right_index_kind})" if plan.right_index_kind else ""
         label = f"INDEX NESTED LOOP JOIN{idx}"
@@ -314,8 +373,13 @@ def execute_join(
     db: "SmartRetailDB",
     query: SelectQuery,
     join_algorithm: str = "auto",
+    *,
+    vectorized: bool = False,
+    batch_size: int = DEFAULT_BATCH_SIZE,
 ) -> tuple[tuple[str, ...], list[dict[str, Any]], str]:
     """Execute an INNER JOIN query and return (column_names, rows, plan_str)."""
+    if vectorized:
+        validate_batch_size(batch_size)
     plan = resolve_join_plan(db, query, join_algorithm=join_algorithm)
     left_table = db._get_table(plan.left_name)
     right_table = db._get_table(plan.right_name)
@@ -330,6 +394,16 @@ def execute_join(
             index_manager=db.index_manager,
             left_cols=plan.left_read_cols,
             right_cols=plan.right_read_cols,
+        )
+    elif plan.algorithm == "hash" and vectorized:
+        pairs = vectorized_hash_join(
+            left_table=left_table,
+            right_table=right_table,
+            left_key=plan.left_key,
+            right_key=plan.right_key,
+            left_cols=plan.left_read_cols,
+            right_cols=plan.right_read_cols,
+            batch_size=batch_size,
         )
     else:
         left_rows = [row for _, row in left_table.iter_records(columns=plan.left_read_cols)]
@@ -352,4 +426,4 @@ def execute_join(
         if evaluate_where(plan.qualified_where, merged):
             rows.append({out_name: merged[f"{tbl}.{col}"] for out_name, tbl, col in plan.output_specs})
 
-    return output_cols, rows, format_join_plan(plan)
+    return output_cols, rows, format_join_plan(plan, vectorized=vectorized, batch_size=batch_size)

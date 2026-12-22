@@ -1,0 +1,9 @@
+{
+  "os": "Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44",
+  "machine": "x86_64",
+  "python_version": "3.14.8",
+  "cpu_model": "AMD Ryzen 7 6800H with Radeon Graphics",
+  "cpu_cores": 16,
+  "ram_gb": 14.86,
+  "recorded_utc": "2026-12-22T17:48:23+00:00"
+}

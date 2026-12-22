@@ -4,12 +4,15 @@ from __future__ import annotations
 import argparse
 import csv
 import random
-import statistics
+import sys
 import tempfile
 from collections import Counter
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from benchmarks.metrics import summarize_timings_ms, write_environment_json
 from smartdb import SmartRetailDB
 
 
@@ -85,10 +88,12 @@ def run(repeats: int, seed: int) -> list[dict[str, Any]]:
                 baseline: Counter | None = None
 
                 for cand in opt.candidates:
+                    # One warm-up run before measured repeats.
+                    db.execute_optimized(sql, force_plan=cand.plan_type)
                     times: list[float] = []
                     actual_rows = 0
-                    reads_list: list[int] = []
-                    for _ in range(repeats):
+                    reads_total = 0
+                    for repeat in range(1, repeats + 1):
                         rep = db.execute_optimized(sql, force_plan=cand.plan_type)
                         frozen = _freeze(rep.result.rows)
                         if baseline is None:
@@ -97,8 +102,27 @@ def run(repeats: int, seed: int) -> list[dict[str, Any]]:
                             raise AssertionError(f"Mismatch in {name} for plan {cand.plan_type}")
                         times.append(rep.actual_elapsed_seconds)
                         actual_rows = rep.actual_rows
-                        reads_list.append(rep.buffer_reads_delta)
+                        reads_total += rep.buffer_reads_delta
+                        output_rows.append(
+                            {
+                                "scenario": name,
+                                "plan_type": cand.plan_type,
+                                "selected": cand.plan_type == selected,
+                                "estimated_rows": cand.estimated_rows,
+                                "actual_rows": actual_rows,
+                                "estimated_cost": cand.estimated_cost,
+                                "repeat": repeat,
+                                "elapsed_ms": round(rep.actual_elapsed_seconds * 1000.0, 4),
+                                "mean_ms": "",
+                                "median_ms": "",
+                                "p95_ms": "",
+                                "stdev_ms": "",
+                                "buffer_reads": rep.buffer_reads_delta,
+                                "seed": seed,
+                            }
+                        )
 
+                    stats = summarize_timings_ms(times)
                     output_rows.append(
                         {
                             "scenario": name,
@@ -107,8 +131,10 @@ def run(repeats: int, seed: int) -> list[dict[str, Any]]:
                             "estimated_rows": cand.estimated_rows,
                             "actual_rows": actual_rows,
                             "estimated_cost": cand.estimated_cost,
-                            "median_elapsed_seconds": round(statistics.median(times), 6),
-                            "median_buffer_reads": int(statistics.median(reads_list)),
+                            "repeat": "summary",
+                            "elapsed_ms": "",
+                            **stats,
+                            "buffer_reads": round(reads_total / repeats, 2),
                             "seed": seed,
                         }
                     )
@@ -117,11 +143,12 @@ def run(repeats: int, seed: int) -> list[dict[str, Any]]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Benchmark cost-based optimizer estimates vs measured time")
-    parser.add_argument("--repeats", type=_positive_int, default=3)
+    parser.add_argument("--repeats", type=_positive_int, default=5)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--output", default="benchmarks/results/m3_optimizer.csv")
     args = parser.parse_args()
 
+    write_environment_json()
     rows = run(repeats=args.repeats, seed=args.seed)
     out_path = Path(args.output)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -132,8 +159,13 @@ def main() -> None:
         "estimated_rows",
         "actual_rows",
         "estimated_cost",
-        "median_elapsed_seconds",
-        "median_buffer_reads",
+        "repeat",
+        "elapsed_ms",
+        "mean_ms",
+        "median_ms",
+        "p95_ms",
+        "stdev_ms",
+        "buffer_reads",
         "seed",
     ]
     with out_path.open("w", newline="", encoding="utf-8") as f:
@@ -141,14 +173,16 @@ def main() -> None:
         writer.writeheader()
         writer.writerows(rows)
 
-    print(f"Saved {len(rows)} benchmark rows to {out_path}")
+    print(f"Saved {len(rows)} benchmark rows to {out_path} (warm-up + {args.repeats} repeats)")
     for row in rows:
-        mark = "*" if row["selected"] else " "
-        print(
-            f" {mark} {row['scenario']:23s} | {row['plan_type']:17s} "
-            f"| est_cost={row['estimated_cost']:8.2f} | actual={row['median_elapsed_seconds']:.6f}s "
-            f"| est_rows={row['estimated_rows']:6.1f} actual_rows={row['actual_rows']}"
-        )
+        if row["repeat"] == "summary":
+            mark = "*" if row["selected"] else " "
+            print(
+                f" {mark} {row['scenario']:23s} | {row['plan_type']:17s} "
+                f"| est_cost={row['estimated_cost']:8.2f} | median={row['median_ms']:6.3f}ms "
+                f"p95={row['p95_ms']:6.3f}ms stdev={row['stdev_ms']:5.3f}ms "
+                f"| est_rows={row['estimated_rows']:6.1f} actual={row['actual_rows']}"
+            )
 
 
 if __name__ == "__main__":
