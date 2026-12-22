@@ -414,3 +414,4 @@ A *transaction* groups several changes so they all happen or none do. Read [TRAN
 - Each transaction remembers what it did (its **write set**). Rollback just undoes those steps in reverse order.
 - We never overwrite a row. An update closes the old *version* (sets `xmax`) and adds a new one (`xmin`). Other transactions look at the ids to decide which version they may see. That is MVCC.
 - Tests: `tests/test_txn_lifecycle.py`.
+- **Isolation levels (#10):** READ COMMITTED re-reads the latest committed data for each statement; REPEATABLE READ keeps one snapshot for the whole transaction. Two transactions changing the same row cannot both win: the second gets `WriteConflictError`. `db.vacuum()` cleans old versions nobody can see. Tests: `tests/test_mvcc.py`.

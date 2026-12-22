@@ -214,6 +214,43 @@ class TransactionManager:
         for txn in list(self.active.values()):
             txn.rollback()
 
+    # -- version cleanup -----------------------------------------------------
+    def oldest_snapshot_seq(self) -> int:
+        """Smallest commit sequence any running transaction may still need.
+
+        READ COMMITTED takes a fresh snapshot per statement, so it never pins
+        old versions between statements.
+        """
+        seqs = [
+            txn.snapshot.seq
+            for txn in self.active.values()
+            if txn.isolation is not Isolation.READ_COMMITTED
+        ]
+        return min(seqs + [self.commit_seq])
+
+    def vacuum(self) -> int:
+        """Physically remove versions no active or future snapshot can see.
+
+        A version is *dead* when its ``xmax`` committed at or before the oldest
+        snapshot still in use. Returns the number of removed versions.
+        """
+        with self.db._latch:
+            horizon = self.oldest_snapshot_seq()
+            dead = []
+            for (table, locator), (xmin, xmax) in self.versions.items():
+                if xmax and xmax not in self.active and self.commit_order.get(xmax, 0) <= horizon:
+                    dead.append((table, locator))
+            for table, locator in dead:
+                self.versions.remove(table, locator)
+                try:
+                    self.db.delete(table, locator)
+                except RecordNotFoundError:
+                    pass
+            # Commit numbers at or below the horizon are visible to every snapshot.
+            for xid in [x for x, seq in self.commit_order.items() if seq <= horizon]:
+                del self.commit_order[xid]
+            return len(dead)
+
     # -- visibility ----------------------------------------------------------
     def _xid_visible(self, snap: Snapshot, xid: int) -> bool:
         """Is the effect of transaction ``xid`` visible under ``snap``?"""

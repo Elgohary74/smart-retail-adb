@@ -797,3 +797,4 @@ Both `catalog.json` and `indexes.json`, as well as LSM run flushes, are written 
 Full design, isolation matrix and recovery procedure: [TRANSACTIONS.md](TRANSACTIONS.md). Source lives in `src/smartdb/txn/` (`errors.py`, `versions.py` = MVCC version metadata + snapshots, `manager.py` = `Transaction` / `TransactionManager`).
 
 - **Issue #9 (lifecycle):** `db.begin()` returns a `Transaction` (ACTIVE -> COMMITTED / ABORTED). Writes append to a per-transaction write set; rollback undoes it newest-first. Rows get `xmin`/`xmax` metadata kept in `VersionStore` so uncommitted data is invisible to other transactions.
+- **Issue #10 (MVCC):** snapshots `(seq, xid)`, READ COMMITTED (per-statement snapshot) and REPEATABLE READ (per-transaction snapshot), first-updater-wins `WriteConflictError`, and `db.vacuum()` that only drops versions older than every active snapshot.

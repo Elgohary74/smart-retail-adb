@@ -53,3 +53,22 @@ Every physical row is a *version* with `xmin` (creating transaction) and `xmax` 
 A snapshot is `(seq, xid)`: `seq` is the number of commits when it was taken. A transaction's effect (`x`) is visible to a snapshot when `x` is 0 or the owner itself, or `x` is not active and committed with sequence number `<= seq`. A version is visible when its `xmin` effect is visible and its `xmax` effect is **not**.
 
 Because uncommitted transactions are never visible, **dirty reads are impossible at every level**.
+
+### Isolation behaviour (issue #10)
+
+| Anomaly | READ COMMITTED | REPEATABLE READ |
+| --- | --- | --- |
+| Dirty read | impossible | impossible |
+| Non-repeatable read | **possible** (new snapshot per statement) | impossible (one snapshot per transaction) |
+| Phantom read | **possible** | impossible (snapshot isolation is stronger than the ANSI definition) |
+| Lost update | prevented: `update_where` re-reads the latest committed row | prevented: first updater wins, the later one gets `WriteConflictError` |
+
+SERIALIZABLE is added in issue #12 with table locks; see section 5.
+
+### Write-write conflicts
+
+Updating or deleting a row whose `xmax` is already set by another transaction raises `WriteConflictError`. This covers both an *active* writer and a writer that *committed after our snapshot*. The caller should roll back and retry. (Issue #11 replaces the immediate failure for an active writer with a wait on a row lock.)
+
+### Version cleanup
+
+`db.vacuum()` removes a version only when its `xmax` committed at or before the oldest snapshot still in use (REPEATABLE READ / SERIALIZABLE transactions pin their snapshot; READ COMMITTED does not). Versions deleted by still-running transactions are never touched. Index entries of removed versions are removed with them. Commit-number bookkeeping at or below that horizon is pruned too.

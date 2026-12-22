@@ -475,6 +475,10 @@ class SmartRetailDB:
         """Start a transaction. Use as ``with db.begin() as tx:`` (commit/rollback automatic)."""
         return self.txn.begin(isolation)
 
+    def vacuum(self) -> int:
+        """Remove row versions that no running transaction can see; returns the count."""
+        return self.txn.vacuum()
+
     def table(self, name: str) -> Table:
         return Table(self, name)
 
