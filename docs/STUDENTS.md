@@ -341,6 +341,16 @@ with SmartRetailDB("my_retail_db") as db:
 ### Interactive CLI (`src/smartdb/cli.py`)
 Run `smartdb --db ./retail_data` (or `python -m smartdb.cli`). Type `:help` for supported commands, `:explain <SELECT>` to inspect a plan, `:stats` to inspect buffer pool hits/misses, and `:quit` to exit.
 
+### TPC-H Subset & Query Benchmarks (`workloads/generate_tpch_subset.py`, `benchmarks/benchmark_tpch.py`)
+TPC-H is the classic decision-support benchmark used to test database query engines. Because Smart Retail DB does not yet implement aggregates (`SUM`, `AVG`, `COUNT`), `GROUP BY`, `ORDER BY`, subqueries, or 3+-way joins, we include a **documented 5-query subset** (`Q1`, `Q3`, `Q6`, `Q12`, `Q19` filter/join stages) over 4 deterministic tables (`Customer`, `Orders`, `Lineitem`, `Part`):
+
+- **How correctness is checked:** `reference_result()` computes the expected answer using plain Python loops and dicts completely outside Smart Retail DB. Every test and benchmark run asserts the database output matches that independent reference across *all* valid plans!
+- **Reproduce the saved benchmark (`benchmarks/results/m3_tpch.csv`):**
+  ```bash
+  PYTHONPATH=src python benchmarks/benchmark_tpch.py --customers 200 --orders 600 --parts 200 --lineitems-per-order 3 --seed 42 --repeats 3
+  ```
+- **Unsupported TPC-H features (for now):** `GROUP BY`, `HAVING`, `ORDER BY`, `LIMIT`, aggregates, `CASE WHEN`, `LIKE`, `IN`, `BETWEEN`, subqueries, `EXISTS`, 3+-way joins, outer joins, and arithmetic expressions in `SELECT`/`WHERE`.
+
 ### Synthetic Retail Workload (`workloads/generate_retail_data.py`)
 Creates and populates all 5 retail tables (`Products`, `Customers`, `Orders`, `OrderItems`, `Inventory`) with deterministic IDs and consistent order totals. Running it again appends new rows starting from `max(id) + 1` instead of wiping the database.
 
@@ -361,6 +371,7 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 | Test file | What it verifies |
 | --- | --- |
 | `tests/test_storage.py` | Page files, object store, transform hooks, shared buffer pool & pinning, schemas, row/column CRUD & projection savings |
+| `tests/test_tpch.py` | Deterministic TPC-H subset generation & reference verification across all 5 queries, all valid plans, and both layouts |
 | `tests/test_indexes.py` | B+ Tree splits/duplicates/range/remove, LSM flush/reload/tombstones/compaction/reset, auto-selection heuristic |
 | `tests/test_joins.py` | `nested_loop`, `hash`, `index_nested_loop`, and `auto` `INNER JOIN` equivalence, duplicates, empty inputs, `NULL` exclusion, error cases |
 | `tests/test_optimizer.py` | Stats collection, selectivity estimation, distribution-driven plan selection, `force_plan`, `ExecutionReport`, error cases |
