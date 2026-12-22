@@ -1,4 +1,4 @@
-# Smart Retail DB — Student Guide
+﻿# Smart Retail DB — Student Guide
 
 Welcome! This guide walks through **every part of Smart Retail DB** in plain language so you can understand, modify, and explain the codebase easily during demos and discussions.
 
@@ -367,7 +367,7 @@ Creates and populates all 5 retail tables (`Products`, `Customers`, `Orders`, `O
 
 ### Benchmarks (`benchmarks/`)
 - `benchmark_storage.py`: compares `FIFO` vs `LRU` buffer-pool hit rates on identical hot/cold access traces.
-- `benchmark_indexes.py`: compares `BPLUS` vs `LSM` write and point-lookup throughput across repeated runs.
+- `benchmark_indexes.py`: compares `BPLUS` vs `LSM` (build time, index size, point/range lookup, read-heavy and write-heavy mixes) and indexed lookup vs full table scan, with 1 warm-up + 5 repeats. Results are committed in `benchmarks/results/`.
 
 ---
 

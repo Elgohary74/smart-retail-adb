@@ -1,4 +1,4 @@
-# Smart Retail DB
+﻿# Smart Retail DB
 
 A custom, zero-dependency educational DBMS built in pure Python for **CSAI 302 (Advanced Database Systems)**.
 
@@ -161,12 +161,18 @@ All M3 benchmarks follow the reproducible protocol: **1 warm-up pass + 5 measure
 
 | Milestone | Script | Output CSV | Command |
 | --- | --- | --- | --- |
-| **M1** | `benchmarks/benchmark_storage.py` | `benchmark_results/m1_storage.csv` | `PYTHONPATH=src python3 benchmarks/benchmark_storage.py --pages 128 --accesses 10000 --records 2000 --insert-records 500 --capacity 16 --repeats 5 --seed 42` |
-| **M2** | `benchmarks/benchmark_indexes.py` | `benchmark_results/m2_indexes.csv` | `PYTHONPATH=src python3 benchmarks/benchmark_indexes.py --records 10000 --repeats 3 --seed 42` |
+| **M1** | `benchmarks/benchmark_storage.py` | `benchmarks/results/m1_storage.csv` | `PYTHONPATH=src python3 benchmarks/benchmark_storage.py --pages 128 --accesses 10000 --records 2000 --insert-records 500 --capacity 16 --repeats 5 --seed 42` |
+| **M2** | `benchmarks/benchmark_indexes.py` | `benchmarks/results/m2_indexes.csv` | `PYTHONPATH=src python3 benchmarks/benchmark_indexes.py --records 10000 --repeats 5 --seed 42` (build cost + index size, point/range lookup, read-heavy/write-heavy mixes, indexed vs full scan; env in `benchmarks/results/m2_environment.json`) |
 | **M3** | `benchmarks/benchmark_vectorized.py` | [benchmarks/results/m3_vectorized.csv](benchmarks/results/m3_vectorized.csv) | `PYTHONPATH=src python3 benchmarks/benchmark_vectorized.py --records 5000 --batch-sizes 64,256,1024 --repeats 5 --seed 42` |
 | **M3** | `benchmarks/benchmark_joins.py` | [benchmarks/results/m3_joins.csv](benchmarks/results/m3_joins.csv) | `PYTHONPATH=src python3 benchmarks/benchmark_joins.py --repeats 5 --seed 42` |
 | **M3** | `benchmarks/benchmark_optimizer.py` | [benchmarks/results/m3_optimizer.csv](benchmarks/results/m3_optimizer.csv) | `PYTHONPATH=src python3 benchmarks/benchmark_optimizer.py --repeats 5 --seed 42` |
 | **M3** | `benchmarks/benchmark_tpch.py` | [benchmarks/results/m3_tpch.csv](benchmarks/results/m3_tpch.csv) | `PYTHONPATH=src python3 benchmarks/benchmark_tpch.py --customers 200 --orders 600 --parts 200 --lineitems-per-order 3 --seed 42 --repeats 5` |
+
+### Declared scope and known limits (M1–M3)
+
+* **Query language:** `SELECT` with projection, `WHERE` (comparisons, `AND`/`OR`/`NOT`, `IS [NOT] NULL`, `?`/`:name` parameters) and two-table equality `INNER JOIN`. There is **no `GROUP BY`, aggregate (`SUM`/`COUNT`), `ORDER BY` or `LIMIT`**; writes go through the Python/ORM API (`insert`/`update`/`delete`), not SQL DML.
+* **TPC-H subset:** 5 scan/filter/join *cores* of Q1, Q3, Q6, Q12 and Q19 over 4 tables at a small synthetic scale (200 customers, 600 orders, 1800 line items, seed 42), checked against a pure-Python reference. Aggregation stages of the full TPC-H queries are not executed.
+* **Index persistence:** B+ Tree indexes live in memory and are rebuilt from the table on open; LSM runs are persisted on disk (and also rebuilt on open).
 
 Regenerate all M3 SVG charts from the CSVs:
 ```bash

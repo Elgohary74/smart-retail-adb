@@ -1,4 +1,4 @@
-"""Reproducible M1 storage engine benchmarks following the CSAI 302 evaluation protocol.
+﻿"""Reproducible M1 storage engine benchmarks following the CSAI 302 evaluation protocol.
 
 Suites:
   1. buffer_policy       - FIFO vs LRU on a mixed hot/cold page trace.
@@ -230,7 +230,7 @@ def main() -> None:
     parser.add_argument("--capacity", type=int, default=16)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--repeats", type=int, default=5)
-    parser.add_argument("--out", default="benchmark_results/m1_storage.csv")
+    parser.add_argument("--out", default="benchmarks/results/m1_storage.csv")
     args = parser.parse_args()
 
     print(
