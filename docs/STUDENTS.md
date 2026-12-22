@@ -198,6 +198,33 @@ print(db.explain("SELECT name FROM Products WHERE price >= 20", vectorized=True,
   ```
   Measured results are saved in `benchmarks/results/m3_vectorized.csv`.
 
+### `INNER JOIN` Algorithms (`src/smartdb/joins.py`)
+Smart Retail DB supports equality `INNER JOIN` across two tables:
+
+```sql
+SELECT Orders.order_id, Customers.name, total
+FROM Orders INNER JOIN Customers ON Orders.customer_id = Customers.customer_id
+WHERE total >= 50;
+```
+
+You can pick the algorithm explicitly with `join_algorithm=...` (default `"auto"`):
+1. **`nested_loop`** — compares every left row against every right row (`O(N × M)`). Simple, zero extra hash memory, good for tiny tables and testing.
+2. **`hash`** — builds a Python dict of `{key: [matching_right_rows]}` on the right table, then probes it for each left row (`O(N + M)`). Great general-purpose choice even when duplicate keys are skewed!
+3. **`index_nested_loop`** — scans the left table and looks up each key in the right table's `BPLUS` or `LSM` index. Best when the right side is indexed and the left side is small or selective (under heavy duplicate skew, repeated page fetches can make it slower than `hash`).
+4. **`auto`** — picks `index_nested_loop` when an index exists on the right join key, otherwise `hash`.
+
+Key rules to know for demos:
+- **Duplicate keys** produce the full Cartesian product of matching rows (e.g., 2 left rows × 2 right rows with key `2` → 4 output rows).
+- **`NULL` join keys** never match each other (standard SQL behavior).
+- **Ambiguous columns** (a column present in both tables, like `customer_id`) must be qualified as `Orders.customer_id` or `Customers.customer_id`.
+- **Current limitations:** two-table equality `INNER JOIN` only (no outer joins, non-equality `ON`, or unaliased self-joins). Existing M2 `BPLUS`/`LSM` indexes do not accept `NULL` keys.
+
+To run the join benchmark yourself:
+```bash
+PYTHONPATH=src python benchmarks/benchmark_joins.py --repeats 3 --seed 42
+```
+Measured results are saved in `benchmarks/results/m3_joins.csv`.
+
 ### Stable Interfaces & Data Models (`src/smartdb/interfaces.py`)
 This file defines the contracts that connect storage, indexes, the query engine, and the ORM:
 
@@ -292,6 +319,7 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 | --- | --- |
 | `tests/test_storage.py` | Page files, object store, transform hooks, shared buffer pool & pinning, schemas, row/column CRUD & projection savings |
 | `tests/test_indexes.py` | B+ Tree splits/duplicates/range/remove, LSM flush/reload/tombstones/compaction/reset, auto-selection heuristic |
+| `tests/test_joins.py` | `nested_loop`, `hash`, `index_nested_loop`, and `auto` `INNER JOIN` equivalence, duplicates, empty inputs, `NULL` exclusion, error cases |
 | `tests/test_engine.py` | `SmartRetailDB` persistence, index maintenance on update/delete, index rebuild on open, SQL safety, CLI parsing |
 | `tests/test_orm_and_interfaces.py` | Runtime `Protocol` checks, ORM `Table` CRUD/find/range/batches on both layouts, `QueryResult`, `execute_result()`, error handling |
 | `tests/test_query.py` | `SELECT` projection, comparisons, `IS [NOT] NULL`, `AND`/`OR`/`NOT` precedence, 3-valued `NULL` logic, parameterized queries, index lookups/range scans, invalid query rejection |

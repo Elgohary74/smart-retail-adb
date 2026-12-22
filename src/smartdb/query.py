@@ -1,15 +1,17 @@
 """Parser, AST, parameter binder, and evaluator for SQL-like SELECT queries.
 
 Declared grammar:
-    query       := "SELECT" select_list "FROM" identifier [ "WHERE" expr ] [ ";" ]
-    select_list := "*" | identifier ( "," identifier )*
+    query       := "SELECT" select_list "FROM" identifier [ join_clause ] [ "WHERE" expr ] [ ";" ]
+    select_list := "*" | col_ref ( "," col_ref )*
+    join_clause := [ "INNER" ] "JOIN" identifier "ON" col_ref "=" col_ref
+    col_ref     := identifier [ "." identifier ]
     expr        := or_expr
     or_expr     := and_expr ( "OR" and_expr )*
     and_expr    := not_expr ( "AND" not_expr )*
     not_expr    := "NOT" not_expr | primary
     primary     := "(" expr ")" | comparison
-    comparison  := identifier comp_op value
-                 | identifier "IS" [ "NOT" ] "NULL"
+    comparison  := col_ref comp_op value
+                 | col_ref "IS" [ "NOT" ] "NULL"
     comp_op     := "=" | "!=" | "<>" | "<" | "<=" | ">" | ">="
     value       := literal | placeholder
     literal     := [ "-" ] number | string | "TRUE" | "FALSE" | "NULL" | "NONE"
@@ -23,11 +25,26 @@ from typing import Any, Mapping, Sequence
 from .interfaces import ValidationError
 
 _RESERVED_KEYWORDS = frozenset(
-    {"SELECT", "FROM", "WHERE", "AND", "OR", "NOT", "IS", "NULL", "NONE", "TRUE", "FALSE"}
+    {
+        "SELECT",
+        "FROM",
+        "INNER",
+        "JOIN",
+        "ON",
+        "WHERE",
+        "AND",
+        "OR",
+        "NOT",
+        "IS",
+        "NULL",
+        "NONE",
+        "TRUE",
+        "FALSE",
+    }
 )
 _TWO_CHAR_OPS = {"!=", "<>", "<=", ">="}
 _ONE_CHAR_OPS = {"=", "<", ">"}
-_PUNCT = {"(", ")", ",", ";", "*", "?"}
+_PUNCT = {"(", ")", ",", ";", "*", "?", "."}
 
 
 # ---------------------------------------------------------------------------
@@ -75,12 +92,23 @@ Expr = Comparison | LogicalOp | NotOp
 
 
 @dataclass(frozen=True)
+class JoinClause:
+    """INNER JOIN ... ON left_col = right_col specification."""
+
+    table: str
+    left_col: str
+    right_col: str
+    join_type: str = "INNER"
+
+
+@dataclass(frozen=True)
 class SelectQuery:
     """Structured representation of a parsed SELECT query."""
 
     table: str
     columns: tuple[str, ...] | None = None  # None means SELECT *
     where: Expr | None = None
+    join: JoinClause | None = None
 
     @property
     def field(self) -> str | None:
@@ -255,11 +283,37 @@ class _SelectParser:
         self._advance()
         return tok.value
 
+    def _parse_column_ref(self) -> str:
+        first = self._expect_identifier("column")
+        if self._peek().kind == "PUNCT" and self._peek().value == ".":
+            self._advance()
+            second = self._expect_identifier("column")
+            return f"{first}.{second}"
+        return first
+
+    def _parse_join_clause(self) -> JoinClause:
+        right_table = self._expect_identifier("table")
+        self._expect_keyword("ON")
+        left_col = self._parse_column_ref()
+        tok = self._peek()
+        if tok.kind != "OP" or tok.value != "=":
+            raise ValidationError(f"JOIN ON supports only equality '=' at position {tok.pos}")
+        self._advance()
+        right_col = self._parse_column_ref()
+        return JoinClause(table=right_table, left_col=left_col, right_col=right_col, join_type="INNER")
+
     def parse(self) -> SelectQuery:
         self._expect_keyword("SELECT")
         columns = self._parse_select_list()
         self._expect_keyword("FROM")
         table = self._expect_identifier("table")
+
+        join: JoinClause | None = None
+        if self._match_keyword("INNER"):
+            self._expect_keyword("JOIN")
+            join = self._parse_join_clause()
+        elif self._match_keyword("JOIN"):
+            join = self._parse_join_clause()
 
         where: Expr | None = None
         if self._match_keyword("WHERE"):
@@ -273,17 +327,17 @@ class _SelectParser:
             raise ValidationError(
                 f"Unexpected token {tok.value!r} at position {tok.pos}"
             )
-        return SelectQuery(table=table, columns=columns, where=where)
+        return SelectQuery(table=table, columns=columns, where=where, join=join)
 
     def _parse_select_list(self) -> tuple[str, ...] | None:
         tok = self._peek()
         if tok.kind == "PUNCT" and tok.value == "*":
             self._advance()
             return None
-        cols = [self._expect_identifier("column")]
+        cols = [self._parse_column_ref()]
         while self._peek().kind == "PUNCT" and self._peek().value == ",":
             self._advance()
-            cols.append(self._expect_identifier("column"))
+            cols.append(self._parse_column_ref())
         return tuple(cols)
 
     def _parse_or(self) -> Expr:
@@ -316,7 +370,7 @@ class _SelectParser:
         return self._parse_comparison()
 
     def _parse_comparison(self) -> Comparison:
-        field = self._expect_identifier("column")
+        field = self._parse_column_ref()
         if self._match_keyword("IS"):
             is_not = self._match_keyword("NOT")
             self._expect_keyword("NULL")
@@ -444,7 +498,7 @@ def bind_parameters(
             )
         bound = [_validate_scalar(v) for v in params]
         where = _replace_parameters(query.where, lambda p: bound[p.index])
-        return SelectQuery(table=query.table, columns=query.columns, where=where)
+        return SelectQuery(table=query.table, columns=query.columns, where=where, join=query.join)
 
     if not isinstance(params, dict):
         raise ValidationError("Named ':name' placeholders require a dict of params")
@@ -453,7 +507,7 @@ def bind_parameters(
         raise ValidationError(f"Missing named parameter(s): {', '.join(missing)}")
     bound_map = {p.name: _validate_scalar(params[p.name]) for p in named}  # type: ignore[index]
     where = _replace_parameters(query.where, lambda p: bound_map[p.name])
-    return SelectQuery(table=query.table, columns=query.columns, where=where)
+    return SelectQuery(table=query.table, columns=query.columns, where=where, join=query.join)
 
 
 # ---------------------------------------------------------------------------
