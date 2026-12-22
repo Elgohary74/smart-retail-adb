@@ -6,6 +6,15 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from .indexes.manager import IndexManager
+from .interfaces import (
+    ColumnNotFoundError,
+    QueryResult,
+    RecordNotFoundError,
+    TableExistsError,
+    TableNotFoundError,
+    ValidationError,
+)
+from .orm import Table
 from .query import parse_select
 from .storage.buffer_pool import BufferPool
 from .storage.schema import ColumnSpec, TableSchema
@@ -42,7 +51,7 @@ class SmartRetailDB:
     @staticmethod
     def _normal_name(name: str) -> str:
         if not name or not name.isidentifier():
-            raise ValueError(f"Invalid identifier: {name!r}")
+            raise ValidationError(f"Invalid identifier: {name!r}")
         return name
 
     def _load_catalog(self) -> None:
@@ -80,10 +89,10 @@ class SmartRetailDB:
     ) -> None:
         self._normal_name(name)
         if name in self.tables:
-            raise ValueError(f"Table {name} already exists")
+            raise TableExistsError(f"Table {name} already exists")
         normalized_layout = layout.lower()
         if normalized_layout not in {"row", "column"}:
-            raise ValueError("layout must be 'row' or 'column'")
+            raise ValidationError("layout must be 'row' or 'column'")
         schema = fields if isinstance(fields, TableSchema) else TableSchema.from_spec(fields)
         entry = {
             "columns": schema.to_dict(),
@@ -115,7 +124,10 @@ class SmartRetailDB:
     def update(self, table_name: str, locator: tuple[int, int], record: dict[str, Any]) -> tuple[int, int]:
         table = self._get_table(table_name)
         old_locator = (int(locator[0]), int(locator[1]))
-        previous = table.get_record(old_locator)
+        try:
+            previous = table.get_record(old_locator)
+        except (KeyError, IndexError) as exc:
+            raise RecordNotFoundError(f"Record {old_locator} not found in table {table_name!r}") from exc
         new_locator = table.update(old_locator, record)
         for field in table.fields:
             if new_locator == old_locator and previous[field] == record[field]:
@@ -126,7 +138,10 @@ class SmartRetailDB:
 
     def delete(self, table_name: str, locator: tuple[int, int]) -> None:
         table = self._get_table(table_name)
-        record = table.get_record(locator)
+        try:
+            record = table.get_record(locator)
+        except (KeyError, IndexError) as exc:
+            raise RecordNotFoundError(f"Record {locator} not found in table {table_name!r}") from exc
         table.delete(locator)
         for field in table.fields:
             self.index_manager.remove(table_name, field, record[field], locator)
@@ -141,7 +156,7 @@ class SmartRetailDB:
     ) -> str:
         table = self._get_table(table_name)
         if field not in table.fields:
-            raise KeyError(f"Unknown field {field!r} in table {table_name!r}")
+            raise ColumnNotFoundError(f"Unknown field {field!r} in table {table_name!r}")
         kind, index = self.index_manager.create(table_name, field, index_type, reads, writes)
         self._rebuild_index(table_name, field, index)
         self._save_indexes_catalog()
@@ -187,7 +202,7 @@ class SmartRetailDB:
         if query.field is None:
             return table.scan()
         if query.field not in table.fields:
-            raise KeyError(f"Unknown field {query.field!r} in table {query.table!r}")
+            raise ColumnNotFoundError(f"Unknown field {query.field!r} in table {query.table!r}")
         locators = self.index_manager.search(query.table, query.field, query.value)
         if locators is None:
             return table.scan(query.field, query.value)
@@ -203,22 +218,44 @@ class SmartRetailDB:
                 results.append(record)
         return results
 
+    def execute_result(self, sql: str) -> QueryResult:
+        query = parse_select(sql)
+        table = self._get_table(query.table)
+        rows = self.execute(sql)
+        return QueryResult(
+            columns=tuple(table.fields),
+            rows=rows,
+            table=query.table,
+            plan=self.explain(sql),
+        )
+
     def explain(self, sql: str) -> str:
         query = parse_select(sql)
         table = self._get_table(query.table)
         if query.field is None:
             return f"TABLE SCAN {query.table} (layout={table.layout})"
+        if query.field not in table.fields:
+            raise ColumnNotFoundError(f"Unknown field {query.field!r} in table {query.table!r}")
         kind = self.index_manager.kind(query.table, query.field)
         if kind:
             return f"INDEX LOOKUP {kind} ON {query.table}.{query.field} -> FETCH PAGE/ROW"
         return f"TABLE SCAN {query.table} FILTER {query.field} = {query.value!r}"
+
+    def table(self, name: str) -> Table:
+        return Table(self, name)
+
+    def list_tables(self) -> list[str]:
+        return list(self.tables.keys())
+
+    def get_schema(self, name: str) -> TableSchema:
+        return self._get_table(name).schema
 
     def buffer_stats(self) -> dict[str, float | int | str]:
         return self.pool.snapshot()
 
     def _get_table(self, name: str) -> StorageTable:
         if name not in self.tables:
-            raise KeyError(f"Unknown table {name!r}")
+            raise TableNotFoundError(f"Unknown table {name!r}")
         return self.tables[name]
 
     def close(self) -> None:
