@@ -1,0 +1,11 @@
+suite,variant,ops,seed,repeats,mean_ms,median_ms,p95_ms,stdev_ms,ops_per_sec,retries,records_scanned,correct
+concurrent_orders,1_threads,80,42,5,62.9014,62.8119,68.8811,3.6789,1273.6,0,,True
+concurrent_orders,2_threads,80,42,5,70.0863,70.8295,73.0452,3.1941,1129.5,2,,True
+concurrent_orders,4_threads,80,42,5,79.1999,79.6086,82.3497,2.7162,1004.9,12,,True
+concurrent_orders,8_threads,80,42,5,95.4276,93.2399,100.8709,4.2134,858.0,35,,True
+wal_overhead,no_txn_baseline,100,42,5,15.1421,15.0005,16.3523,0.8467,6666.4,0,,True
+wal_overhead,txn_wal_nosync,100,42,5,32.7389,32.9381,38.0256,3.6943,3036.0,0,,True
+wal_overhead,txn_wal_fsync,25,42,5,24.7632,23.5879,29.1555,2.4754,1059.9,0,,True
+crash_recovery,100_txns_no_ckpt,100,42,5,54.7433,54.0994,58.3583,2.2311,1848.4,0,302,True
+crash_recovery,500_txns_no_ckpt,500,42,5,215.3118,216.3952,217.754,2.3915,2310.6,0,1502,True
+crash_recovery,500_txns_with_ckpt,500,42,5,88.1625,87.0763,103.9178,9.6484,5742.1,0,29,True

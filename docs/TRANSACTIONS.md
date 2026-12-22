@@ -111,3 +111,10 @@ Updating or deleting a row whose `xmax` is already set by another transaction ra
 
 * **Query integration:** `tx.execute(sql, params)` and `db.execute(sql, params, txn=tx)` run `SELECT`, indexed lookups (B+ Tree & LSM), and `INNER JOIN` queries under the transaction's MVCC snapshot. Auto-commit `db.execute()` uses a committed-only snapshot so uncommitted or MVCC-deleted versions never leak.
 * **Worked retail demo:** `PYTHONPATH=src python workloads/retail_order_txn.py` runs an atomic order + inventory decrement, injects a crash before commit on a second order, and verifies ARIES recovery.
+## 6. M4 Benchmark Results (1 warm-up + 5 repeats, seed=42)
+
+Run `PYTHONPATH=src python benchmarks/benchmark_txn.py` (outputs in `benchmarks/results/m4_txn.csv` and `benchmarks/results/charts/m4_txn_recovery.svg`):
+
+* **Concurrent retail orders (80 orders across 8 SKUs, `wal_sync=False`):** 1 thread = 1274 txn/s (0 retries), 2 threads = 1130 txn/s (2 retries), 4 threads = 1005 txn/s (12 retries), 8 threads = 858 txn/s (35 retries). The engine-level latch serializes storage calls (so throughput does not scale linearly with threads), while Strict 2PL + MVCC preserves the inventory invariant (`qty >= 0` and `qty == initial - sold`) on every run.
+* **WAL overhead:** no-txn baseline = 6666 ops/s; transactional WAL without `fsync` = 3036 ops/s; transactional WAL with `fsync` = 1060 ops/s.
+* **ARIES recovery duration:** 100 txns (no checkpoint) = 54.1 ms; 500 txns (no checkpoint) = 216.4 ms; 500 txns (with checkpoint) = 87.1 ms (~2.5× faster because Analysis/Redo start after the last checkpoint).

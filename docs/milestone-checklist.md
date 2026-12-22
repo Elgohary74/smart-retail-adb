@@ -30,6 +30,14 @@
 - [x] Reproducible M3 benchmarks (1 warm-up + 5 repeats, `mean_ms`/`median_ms`/`p95_ms`/`stdev_ms`), environment metadata (`m3_environment.json`), and labeled SVG charts (`benchmarks/results/charts/`)
 - [x] Automated M3 unit & equivalence tests (67/67 passing overall)
 
+## M4 — Transaction & Recovery System
+- [x] Issue #9: Transaction lifecycle (`BEGIN`, `COMMIT`, `ROLLBACK`), write sets, atomicity & error handling (`tests/test_txn_lifecycle.py`)
+- [x] Issue #10: MVCC version metadata (`xmin`/`xmax`), snapshot visibility, conflict detection & safe `vacuum()` (`tests/test_mvcc.py`)
+- [x] Issue #11: CRC32 `WriteAheadLog`, `BufferPool.before_write` WAL hook, checkpoints, crash injection & 3-phase ARIES recovery with CLRs (`tests/test_wal_recovery.py`)
+- [x] Issue #12: `LockManager` (`S`/`X` modes, upgrades, timeouts) and wait-for-graph deadlock detection aborting youngest victim (`tests/test_locks_deadlocks.py`)
+- [x] Issue #13: `READ COMMITTED`, `REPEATABLE READ`, `SERIALIZABLE` (write-skew prevention), `SELECT`/`JOIN`/index integration & retail order+inventory demo (`tests/test_isolation_integration.py`, `workloads/retail_order_txn.py`)
+- [x] M4 benchmarks (concurrency, WAL overhead, ARIES recovery with/without checkpoint) in `benchmarks/results/m4_txn.csv` and `benchmarks/results/charts/m4_txn_recovery.svg`
+
 ## Declared scope\n- No `GROUP BY`/aggregates/`ORDER BY`; TPC-H subset = scan/filter/join cores of Q1, Q3, Q6, Q12, Q19 (see README).\n\n## Before formal submission
 - [x] Record OS, Python version, machine specs, seed, commands, and repeated-run mean/median/p95/stdev for M3 (`benchmarks/results/m3_environment.json`)
 - [x] Include actual output tables and labeled SVG charts (`benchmarks/results/charts/*.svg`); never invent benchmark measurements

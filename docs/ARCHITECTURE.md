@@ -801,3 +801,20 @@ Full design, isolation matrix and recovery procedure: [TRANSACTIONS.md](TRANSACT
 - **Issue #11 (WAL & ARIES recovery):** `wal.py` (CRC32-framed JSONL with LSNs and `fsync`), `BufferPool.before_write` WAL hook, `recovery.py` (checkpoints + ARIES Analysis/Redo/Undo with CLRs and idempotent `redo_insert`/`redo_delete`), and crash-injection hooks.
 - **Issue #12 (Locks & deadlocks):** `lock_manager.py` (Strict 2PL with `S`/`X` locks, FIFO queues, lock upgrades, timeouts, and DFS wait-for-graph deadlock detection aborting the youngest transaction).
 - **Issue #13 (Isolation & integration):** `tx.execute()` / `db.execute(..., txn=tx)` integrate MVCC snapshots and `SERIALIZABLE` Strict 2PL table locks with `SELECT`, indexed lookups, and `INNER JOIN`; `workloads/retail_order_txn.py` demonstrates concurrent orders and crash recovery.
+
+### M4 Transaction & ARIES Recovery Flow
+
+```mermaid
+flowchart LR
+    Client["Client / Workload"] --> Tx["Transaction (begin / commit / rollback)"]
+    Tx --> LM["LockManager (S/X Strict 2PL + Wait-For Graph)"]
+    Tx --> MVCC["VersionStore (xmin/xmax + Snapshots + Vacuum)"]
+    Tx --> WAL["WriteAheadLog (CRC32 + LSN + fsync)"]
+    Tx --> Pool["BufferPool (before_write -> wal.flush)"]
+    Pool --> Storage["RowLayout / ColumnLayout (redo_insert / redo_delete)"]
+    WAL --> Rec["ARIES Recovery (Analysis -> Redo -> Undo + CLRs)"]
+    Rec --> Storage
+    Rec --> Idx["IndexManager (rebuild B+ Tree / LSM)"]
+```
+
+- **M4 benchmarks & artifacts:** `benchmarks/benchmark_txn.py` writes `benchmarks/results/m4_txn.csv`, `benchmarks/results/m4_environment.json`, and `benchmarks/results/charts/m4_txn_recovery.svg`.

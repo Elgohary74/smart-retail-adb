@@ -13,6 +13,7 @@ Everything — persistent page files, buffer pool, row/column layouts, B+ Tree &
 | **M1 — Storage Engine** | ✅ Done | 4 KB `PageFile` pages, shared multi-stream `BufferPool` (`FIFO`/`LRU`, pinning, dirty write-back), typed schemas (`INT`/`FLOAT`/`STR`/`BOOL`/`NOT NULL`), `RowLayout` & `ColumnLayout` with tombstones & projection |
 | **M2 — Advanced Indexing** | ✅ Done | In-memory `BPlusTree`, disk-persisted `LSMTree` (memtable, JSONL runs, tombstones, compaction), workload-based `auto` selection, `LocalObjectStore`, `TransformingBackend` hooks |
 | **M3 — Query Processing** | ✅ Done | `@runtime_checkable` protocols & lightweight ORM (`Table`, `Record`, `QueryResult`), recursive-descent `SELECT` parser with `?`/`:name` parameters & 3-valued `NULL` logic, vectorized `RecordBatch` scans & vectorized hash join, `INNER JOIN` (`nested_loop`, `hash`, `index_nested_loop`), cost-based optimizer, ASCII/JSON `EXPLAIN` trees, 5-query TPC-H subset, warm-up + 5-repeat benchmarks & SVG charts |
+| **M4 — Transactions & Recovery** | ✅ Done | ACID transaction lifecycle (`db.begin()`, `commit()`, `rollback()`), MVCC snapshots (`xmin`/`xmax`, `vacuum()`), `READ COMMITTED` / `REPEATABLE READ` / `SERIALIZABLE` (Strict 2PL table locks preventing write skew), CRC32 `WriteAheadLog` + `BufferPool` WAL hook, checkpoints & 3-phase ARIES recovery (Analysis/Redo/Undo with CLRs), `LockManager` (`S`/`X` locks + wait-for-graph deadlock detection), transactional `SELECT`/`JOIN` integration, crash-recovery demo & M4 benchmarks |
 
 > **Documentation:** See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for architecture diagrams, interfaces, cost formulas, and unsupported TPC-H features, and [docs/STUDENTS.md](docs/STUDENTS.md) for a step-by-step student guide.
 
@@ -167,6 +168,12 @@ All M3 benchmarks follow the reproducible protocol: **1 warm-up pass + 5 measure
 | **M3** | `benchmarks/benchmark_joins.py` | [benchmarks/results/m3_joins.csv](benchmarks/results/m3_joins.csv) | `PYTHONPATH=src python3 benchmarks/benchmark_joins.py --repeats 5 --seed 42` |
 | **M3** | `benchmarks/benchmark_optimizer.py` | [benchmarks/results/m3_optimizer.csv](benchmarks/results/m3_optimizer.csv) | `PYTHONPATH=src python3 benchmarks/benchmark_optimizer.py --repeats 5 --seed 42` |
 | **M3** | `benchmarks/benchmark_tpch.py` | [benchmarks/results/m3_tpch.csv](benchmarks/results/m3_tpch.csv) | `PYTHONPATH=src python3 benchmarks/benchmark_tpch.py --customers 200 --orders 600 --parts 200 --lineitems-per-order 3 --seed 42 --repeats 5` |
+| **M4** | `benchmarks/benchmark_txn.py` | [benchmarks/results/m4_txn.csv](benchmarks/results/m4_txn.csv) | `PYTHONPATH=src python3 benchmarks/benchmark_txn.py --orders 80 --wal-txns 100 --repeats 5 --seed 42` |
+
+Run the M4 retail crash-recovery demo:
+```bash
+PYTHONPATH=src python3 workloads/retail_order_txn.py
+```
 
 ### Declared scope and known limits (M1–M3)
 
@@ -183,6 +190,7 @@ PYTHONPATH=src python3 benchmarks/generate_m3_charts.py
 * [m3_joins_latency.svg](benchmarks/results/charts/m3_joins_latency.svg)
 * [m3_optimizer_latency.svg](benchmarks/results/charts/m3_optimizer_latency.svg)
 * [m3_tpch_latency.svg](benchmarks/results/charts/m3_tpch_latency.svg)
+* [m4_txn_recovery.svg](benchmarks/results/charts/m4_txn_recovery.svg)
 
 ---
 
