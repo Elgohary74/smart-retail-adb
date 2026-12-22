@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="396" viewBox="0 0 920 396">
+<style>text{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;fill:#0f172a}</style>
+<rect width="920" height="396" fill="#ffffff"/>
+<text x="24" y="34" font-size="18" font-weight="700">M1 Storage Engine Latency (seed=42, 5 repeats)</text>
+<text x="24" y="56" font-size="12" fill="#475569">Median wall-clock latency (ms) after 1 warm-up across buffer policies, layouts, and backends</text>
+<line x1="302.0" y1="72" x2="302.0" y2="348" stroke="#e2e8f0"/>
+<text x="302.0" y="366" font-size="11" fill="#64748b" text-anchor="middle">0.0</text>
+<line x1="409.5" y1="72" x2="409.5" y2="348" stroke="#e2e8f0"/>
+<text x="409.5" y="366" font-size="11" fill="#64748b" text-anchor="middle">11.3</text>
+<line x1="517.0" y1="72" x2="517.0" y2="348" stroke="#e2e8f0"/>
+<text x="517.0" y="366" font-size="11" fill="#64748b" text-anchor="middle">22.7</text>
+<line x1="624.5" y1="72" x2="624.5" y2="348" stroke="#e2e8f0"/>
+<text x="624.5" y="366" font-size="11" fill="#64748b" text-anchor="middle">34.0</text>
+<line x1="732.0" y1="72" x2="732.0" y2="348" stroke="#e2e8f0"/>
+<text x="732.0" y="366" font-size="11" fill="#64748b" text-anchor="middle">45.3</text>
+<text x="517.0" y="384" font-size="12" fill="#334155" text-anchor="middle">Median latency (ms) — lower is faster</text>
+<text x="290" y="96" font-size="12" text-anchor="end">buffer_policy / FIFO</text>
+<rect x="302" y="83" width="430.0" height="18" rx="3" fill="#2563eb"/>
+<text x="738.0" y="96" font-size="11" fill="#334155">45.32 ms (hit=71.2%)</text>
+<text x="290" y="126" font-size="12" text-anchor="end">buffer_policy / LRU</text>
+<rect x="302" y="113" width="237.4" height="18" rx="3" fill="#2563eb"/>
+<text x="545.4" y="126" font-size="11" fill="#334155">25.02 ms (hit=81.6%)</text>
+<text x="290" y="156" font-size="12" text-anchor="end">projection_scan / row</text>
+<rect x="302" y="143" width="44.1" height="18" rx="3" fill="#16a34a"/>
+<text x="352.1" y="156" font-size="11" fill="#334155">4.65 ms (384932 ops/s)</text>
+<text x="290" y="186" font-size="12" text-anchor="end">projection_scan / column</text>
+<rect x="302" y="173" width="20.5" height="18" rx="3" fill="#16a34a"/>
+<text x="328.5" y="186" font-size="11" fill="#334155">2.16 ms (860930 ops/s)</text>
+<text x="290" y="216" font-size="12" text-anchor="end">point_lookup / row</text>
+<rect x="302" y="203" width="65.9" height="18" rx="3" fill="#d97706"/>
+<text x="373.9" y="216" font-size="11" fill="#334155">6.94 ms (27683 ops/s)</text>
+<text x="290" y="246" font-size="12" text-anchor="end">point_lookup / column</text>
+<rect x="302" y="233" width="333.6" height="18" rx="3" fill="#d97706"/>
+<text x="641.6" y="246" font-size="11" fill="#334155">35.16 ms (5672 ops/s)</text>
+<text x="290" y="276" font-size="12" text-anchor="end">backend_insert / page_plain</text>
+<rect x="302" y="263" width="219.0" height="18" rx="3" fill="#7c3aed"/>
+<text x="527.0" y="276" font-size="11" fill="#334155">23.08 ms (21897 ops/s)</text>
+<text x="290" y="306" font-size="12" text-anchor="end">backend_insert / objects_plain</text>
+<rect x="302" y="293" width="253.0" height="18" rx="3" fill="#7c3aed"/>
+<text x="561.0" y="306" font-size="11" fill="#334155">26.67 ms (19088 ops/s)</text>
+<text x="290" y="336" font-size="12" text-anchor="end">backend_insert / page_xor_hook</text>
+<rect x="302" y="323" width="240.8" height="18" rx="3" fill="#7c3aed"/>
+<text x="548.8" y="336" font-size="11" fill="#334155">25.38 ms (19628 ops/s)</text>
+</svg>

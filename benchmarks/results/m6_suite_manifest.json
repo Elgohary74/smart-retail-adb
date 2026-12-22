@@ -1,0 +1,210 @@
+{
+  "environment": {
+    "os": "Linux-7.0.0-48-generic-x86_64-with-glibc2.43",
+    "machine": "x86_64",
+    "python_version": "3.14.4",
+    "cpu_model": "AMD Ryzen 5 6600H with Radeon Graphics",
+    "cpu_cores": 12,
+    "ram_gb": 6.45,
+    "recorded_utc": "2026-12-22T23:56:15+00:00"
+  },
+  "git_commit": "aa0efdb",
+  "config": {
+    "seed": 42,
+    "repeats": 5,
+    "quick": false,
+    "output_dir": "benchmarks/results",
+    "selected_suites": [
+      "storage",
+      "indexes",
+      "vectorized",
+      "joins",
+      "optimizer",
+      "tpch",
+      "txn",
+      "distributed",
+      "vector",
+      "distributed_vector"
+    ]
+  },
+  "suites": [
+    {
+      "name": "storage",
+      "category": "M1 Storage",
+      "command": [
+        "/usr/bin/python3",
+        "/home/osama_ashraf/projects/University/ADB/project/smart-retail-adb/benchmarks/benchmark_storage.py",
+        "--seed",
+        "42",
+        "--repeats",
+        "5",
+        "--out",
+        "benchmarks/results/m1_storage.csv"
+      ],
+      "output_csv": "benchmarks/results/m1_storage.csv",
+      "elapsed_seconds": 1.9944,
+      "status": "ok"
+    },
+    {
+      "name": "indexes",
+      "category": "M2 Indexing",
+      "command": [
+        "/usr/bin/python3",
+        "/home/osama_ashraf/projects/University/ADB/project/smart-retail-adb/benchmarks/benchmark_indexes.py",
+        "--seed",
+        "42",
+        "--repeats",
+        "5",
+        "--out",
+        "benchmarks/results/m2_indexes.csv"
+      ],
+      "output_csv": "benchmarks/results/m2_indexes.csv",
+      "elapsed_seconds": 24.3009,
+      "status": "ok"
+    },
+    {
+      "name": "vectorized",
+      "category": "M3 Query Execution",
+      "command": [
+        "/usr/bin/python3",
+        "/home/osama_ashraf/projects/University/ADB/project/smart-retail-adb/benchmarks/benchmark_vectorized.py",
+        "--seed",
+        "42",
+        "--repeats",
+        "5",
+        "--output",
+        "benchmarks/results/m3_vectorized.csv"
+      ],
+      "output_csv": "benchmarks/results/m3_vectorized.csv",
+      "elapsed_seconds": 2.3528,
+      "status": "ok"
+    },
+    {
+      "name": "joins",
+      "category": "M3 Join Algorithms",
+      "command": [
+        "/usr/bin/python3",
+        "/home/osama_ashraf/projects/University/ADB/project/smart-retail-adb/benchmarks/benchmark_joins.py",
+        "--seed",
+        "42",
+        "--repeats",
+        "5",
+        "--output",
+        "benchmarks/results/m3_joins.csv"
+      ],
+      "output_csv": "benchmarks/results/m3_joins.csv",
+      "elapsed_seconds": 4.8273,
+      "status": "ok"
+    },
+    {
+      "name": "optimizer",
+      "category": "M3 Cost-Based Optimizer",
+      "command": [
+        "/usr/bin/python3",
+        "/home/osama_ashraf/projects/University/ADB/project/smart-retail-adb/benchmarks/benchmark_optimizer.py",
+        "--seed",
+        "42",
+        "--repeats",
+        "5",
+        "--output",
+        "benchmarks/results/m3_optimizer.csv"
+      ],
+      "output_csv": "benchmarks/results/m3_optimizer.csv",
+      "elapsed_seconds": 0.9507,
+      "status": "ok"
+    },
+    {
+      "name": "tpch",
+      "category": "M3 TPC-H Subset",
+      "command": [
+        "/usr/bin/python3",
+        "/home/osama_ashraf/projects/University/ADB/project/smart-retail-adb/benchmarks/benchmark_tpch.py",
+        "--seed",
+        "42",
+        "--repeats",
+        "5",
+        "--output",
+        "benchmarks/results/m3_tpch.csv"
+      ],
+      "output_csv": "benchmarks/results/m3_tpch.csv",
+      "elapsed_seconds": 2.1055,
+      "status": "ok"
+    },
+    {
+      "name": "txn",
+      "category": "M4 Transactions & Recovery",
+      "command": [
+        "/usr/bin/python3",
+        "/home/osama_ashraf/projects/University/ADB/project/smart-retail-adb/benchmarks/benchmark_txn.py",
+        "--seed",
+        "42",
+        "--repeats",
+        "5",
+        "--out",
+        "benchmarks/results/m4_txn.csv",
+        "--chart",
+        "benchmarks/results/charts/m4_txn_recovery.svg"
+      ],
+      "output_csv": "benchmarks/results/m4_txn.csv",
+      "elapsed_seconds": 2.4369,
+      "status": "ok"
+    },
+    {
+      "name": "distributed",
+      "category": "M5 Distributed",
+      "command": [
+        "/usr/bin/python3",
+        "/home/osama_ashraf/projects/University/ADB/project/smart-retail-adb/benchmarks/benchmark_distributed.py",
+        "--seed",
+        "42",
+        "--repeats",
+        "5",
+        "--output",
+        "benchmarks/results/m5_distributed.csv",
+        "--chart",
+        "benchmarks/results/charts/m5_distributed_latency.svg"
+      ],
+      "output_csv": "benchmarks/results/m5_distributed.csv",
+      "elapsed_seconds": 1.4987,
+      "status": "ok"
+    },
+    {
+      "name": "vector",
+      "category": "M5 Exact Vector Search",
+      "command": [
+        "/usr/bin/python3",
+        "/home/osama_ashraf/projects/University/ADB/project/smart-retail-adb/benchmarks/benchmark_vector.py",
+        "--seed",
+        "42",
+        "--repeats",
+        "5",
+        "--output",
+        "benchmarks/results/m5_vector.csv",
+        "--chart",
+        "benchmarks/results/charts/m5_vector_latency.svg"
+      ],
+      "output_csv": "benchmarks/results/m5_vector.csv",
+      "elapsed_seconds": 31.9584,
+      "status": "ok"
+    },
+    {
+      "name": "distributed_vector",
+      "category": "M5 Distributed Vector",
+      "command": [
+        "/usr/bin/python3",
+        "/home/osama_ashraf/projects/University/ADB/project/smart-retail-adb/benchmarks/benchmark_distributed_vector.py",
+        "--seed",
+        "42",
+        "--repeats",
+        "5",
+        "--output",
+        "benchmarks/results/m5_distributed_vector.csv",
+        "--chart",
+        "benchmarks/results/charts/m5_distributed_vector.svg"
+      ],
+      "output_csv": "benchmarks/results/m5_distributed_vector.csv",
+      "elapsed_seconds": 2.2278,
+      "status": "ok"
+    }
+  ]
+}

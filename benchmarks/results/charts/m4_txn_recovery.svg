@@ -6,42 +6,42 @@
 <line x1="322.0" y1="68" x2="322.0" y2="374" stroke="#e2e8f0"/>
 <text x="322.0" y="392" font-size="11" fill="#64748b" text-anchor="middle">0.0</text>
 <line x1="429.5" y1="68" x2="429.5" y2="374" stroke="#e2e8f0"/>
-<text x="429.5" y="392" font-size="11" fill="#64748b" text-anchor="middle">54.1</text>
+<text x="429.5" y="392" font-size="11" fill="#64748b" text-anchor="middle">15.4</text>
 <line x1="537.0" y1="68" x2="537.0" y2="374" stroke="#e2e8f0"/>
-<text x="537.0" y="392" font-size="11" fill="#64748b" text-anchor="middle">108.2</text>
+<text x="537.0" y="392" font-size="11" fill="#64748b" text-anchor="middle">30.8</text>
 <line x1="644.5" y1="68" x2="644.5" y2="374" stroke="#e2e8f0"/>
-<text x="644.5" y="392" font-size="11" fill="#64748b" text-anchor="middle">162.3</text>
+<text x="644.5" y="392" font-size="11" fill="#64748b" text-anchor="middle">46.1</text>
 <line x1="752.0" y1="68" x2="752.0" y2="374" stroke="#e2e8f0"/>
-<text x="752.0" y="392" font-size="11" fill="#64748b" text-anchor="middle">216.4</text>
+<text x="752.0" y="392" font-size="11" fill="#64748b" text-anchor="middle">61.5</text>
 <text x="537.0" y="410" font-size="12" fill="#334155" text-anchor="middle">Median latency (ms)</text>
 <text x="310" y="92" font-size="12" text-anchor="end">concurrent_orders / 1_threads</text>
-<rect x="322" y="79" width="124.8" height="18" rx="3" fill="#2563eb"/>
-<text x="452.8" y="92" font-size="11" fill="#334155">62.81 ms (1274 ops/s)</text>
+<rect x="322" y="79" width="160.3" height="18" rx="3" fill="#2563eb"/>
+<text x="488.3" y="92" font-size="11" fill="#334155">22.93 ms (3489 ops/s)</text>
 <text x="310" y="122" font-size="12" text-anchor="end">concurrent_orders / 2_threads</text>
-<rect x="322" y="109" width="140.7" height="18" rx="3" fill="#2563eb"/>
-<text x="468.7" y="122" font-size="11" fill="#334155">70.83 ms (1130 ops/s)</text>
+<rect x="322" y="109" width="183.6" height="18" rx="3" fill="#2563eb"/>
+<text x="511.6" y="122" font-size="11" fill="#334155">26.26 ms (3046 ops/s)</text>
 <text x="310" y="152" font-size="12" text-anchor="end">concurrent_orders / 4_threads</text>
-<rect x="322" y="139" width="158.2" height="18" rx="3" fill="#2563eb"/>
-<text x="486.2" y="152" font-size="11" fill="#334155">79.61 ms (1005 ops/s)</text>
+<rect x="322" y="139" width="194.4" height="18" rx="3" fill="#2563eb"/>
+<text x="522.4" y="152" font-size="11" fill="#334155">27.81 ms (2877 ops/s)</text>
 <text x="310" y="182" font-size="12" text-anchor="end">concurrent_orders / 8_threads</text>
-<rect x="322" y="169" width="185.3" height="18" rx="3" fill="#2563eb"/>
-<text x="513.3" y="182" font-size="11" fill="#334155">93.24 ms (858 ops/s)</text>
+<rect x="322" y="169" width="221.3" height="18" rx="3" fill="#2563eb"/>
+<text x="549.3" y="182" font-size="11" fill="#334155">31.65 ms (2527 ops/s)</text>
 <text x="310" y="212" font-size="12" text-anchor="end">wal_overhead / no_txn_baseline</text>
-<rect x="322" y="199" width="29.8" height="18" rx="3" fill="#16a34a"/>
-<text x="357.8" y="212" font-size="11" fill="#334155">15.00 ms (6666 ops/s)</text>
+<rect x="322" y="199" width="32.2" height="18" rx="3" fill="#16a34a"/>
+<text x="360.2" y="212" font-size="11" fill="#334155">4.60 ms (21731 ops/s)</text>
 <text x="310" y="242" font-size="12" text-anchor="end">wal_overhead / txn_wal_nosync</text>
-<rect x="322" y="229" width="65.5" height="18" rx="3" fill="#16a34a"/>
-<text x="393.5" y="242" font-size="11" fill="#334155">32.94 ms (3036 ops/s)</text>
+<rect x="322" y="229" width="64.0" height="18" rx="3" fill="#16a34a"/>
+<text x="392.0" y="242" font-size="11" fill="#334155">9.16 ms (10920 ops/s)</text>
 <text x="310" y="272" font-size="12" text-anchor="end">wal_overhead / txn_wal_fsync</text>
-<rect x="322" y="259" width="46.9" height="18" rx="3" fill="#16a34a"/>
-<text x="374.9" y="272" font-size="11" fill="#334155">23.59 ms (1060 ops/s)</text>
+<rect x="322" y="259" width="9.5" height="18" rx="3" fill="#16a34a"/>
+<text x="337.5" y="272" font-size="11" fill="#334155">1.36 ms (18394 ops/s)</text>
 <text x="310" y="302" font-size="12" text-anchor="end">crash_recovery / 100_txns_no_ckpt</text>
-<rect x="322" y="289" width="107.5" height="18" rx="3" fill="#d97706"/>
-<text x="435.5" y="302" font-size="11" fill="#334155">54.10 ms (1848 ops/s)</text>
+<rect x="322" y="289" width="80.3" height="18" rx="3" fill="#d97706"/>
+<text x="408.3" y="302" font-size="11" fill="#334155">11.48 ms (8711 ops/s)</text>
 <text x="310" y="332" font-size="12" text-anchor="end">crash_recovery / 500_txns_no_ckpt</text>
 <rect x="322" y="319" width="430.0" height="18" rx="3" fill="#d97706"/>
-<text x="758.0" y="332" font-size="11" fill="#334155">216.40 ms (2311 ops/s)</text>
+<text x="758.0" y="332" font-size="11" fill="#334155">61.51 ms (8129 ops/s)</text>
 <text x="310" y="362" font-size="12" text-anchor="end">crash_recovery / 500_txns_with_ckpt</text>
-<rect x="322" y="349" width="173.0" height="18" rx="3" fill="#d97706"/>
-<text x="501.0" y="362" font-size="11" fill="#334155">87.08 ms (5742 ops/s)</text>
+<rect x="322" y="349" width="73.2" height="18" rx="3" fill="#d97706"/>
+<text x="401.2" y="362" font-size="11" fill="#334155">10.47 ms (47759 ops/s)</text>
 </svg>

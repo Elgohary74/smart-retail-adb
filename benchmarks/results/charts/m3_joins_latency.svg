@@ -6,60 +6,60 @@
 <line x1="332.0" y1="72" x2="332.0" y2="558" stroke="#e2e8f0" stroke-width="1"/>
 <text x="332.0" y="576" font-size="11" fill="#64748b" text-anchor="middle">0.00</text>
 <line x1="444.5" y1="72" x2="444.5" y2="558" stroke="#e2e8f0" stroke-width="1"/>
-<text x="444.5" y="576" font-size="11" fill="#64748b" text-anchor="middle">116.68</text>
+<text x="444.5" y="576" font-size="11" fill="#64748b" text-anchor="middle">112.52</text>
 <line x1="557.0" y1="72" x2="557.0" y2="558" stroke="#e2e8f0" stroke-width="1"/>
-<text x="557.0" y="576" font-size="11" fill="#64748b" text-anchor="middle">233.35</text>
+<text x="557.0" y="576" font-size="11" fill="#64748b" text-anchor="middle">225.04</text>
 <line x1="669.5" y1="72" x2="669.5" y2="558" stroke="#e2e8f0" stroke-width="1"/>
-<text x="669.5" y="576" font-size="11" fill="#64748b" text-anchor="middle">350.03</text>
+<text x="669.5" y="576" font-size="11" fill="#64748b" text-anchor="middle">337.55</text>
 <line x1="782.0" y1="72" x2="782.0" y2="558" stroke="#e2e8f0" stroke-width="1"/>
-<text x="782.0" y="576" font-size="11" fill="#64748b" text-anchor="middle">466.70</text>
+<text x="782.0" y="576" font-size="11" fill="#64748b" text-anchor="middle">450.07</text>
 <text x="557.0" y="594" font-size="12" fill="#334155" text-anchor="middle">Median latency (ms) — lower is faster</text>
 <text x="320" y="96" font-size="12" text-anchor="end">unique (200x200) — nested_loop</text>
-<rect x="332" y="83" width="5.0" height="18" rx="3" fill="#dc2626"/>
-<text x="345.0" y="96" font-size="11" fill="#1e293b">5.235 ms (200 rows)</text>
+<rect x="332" y="83" width="4.6" height="18" rx="3" fill="#dc2626"/>
+<text x="344.6" y="96" font-size="11" fill="#1e293b">4.619 ms (200 rows)</text>
 <text x="320" y="126" font-size="12" text-anchor="end">unique (200x200) — hash</text>
 <rect x="332" y="113" width="2.0" height="18" rx="3" fill="#16a34a"/>
 <text x="342.0" y="126" font-size="11" fill="#1e293b">0.586 ms (200 rows)</text>
 <text x="320" y="156" font-size="12" text-anchor="end">unique (200x200) — vectorized_hash</text>
 <rect x="332" y="143" width="2.0" height="18" rx="3" fill="#0d9488"/>
-<text x="342.0" y="156" font-size="11" fill="#1e293b">0.721 ms (200 rows)</text>
+<text x="342.0" y="156" font-size="11" fill="#1e293b">0.690 ms (200 rows)</text>
 <text x="320" y="186" font-size="12" text-anchor="end">unique (200x200) — index_nested_loop</text>
-<rect x="332" y="173" width="5.8" height="18" rx="3" fill="#f59e0b"/>
-<text x="345.8" y="186" font-size="11" fill="#1e293b">6.035 ms (200 rows)</text>
+<rect x="332" y="173" width="6.0" height="18" rx="3" fill="#f59e0b"/>
+<text x="346.0" y="186" font-size="11" fill="#1e293b">6.038 ms (200 rows)</text>
 <text x="320" y="216" font-size="12" text-anchor="end">unique (800x800) — nested_loop</text>
-<rect x="332" y="203" width="77.3" height="18" rx="3" fill="#dc2626"/>
-<text x="417.3" y="216" font-size="11" fill="#1e293b">80.164 ms (800 rows)</text>
+<rect x="332" y="203" width="73.3" height="18" rx="3" fill="#dc2626"/>
+<text x="413.3" y="216" font-size="11" fill="#1e293b">73.322 ms (800 rows)</text>
 <text x="320" y="246" font-size="12" text-anchor="end">unique (800x800) — hash</text>
 <rect x="332" y="233" width="2.4" height="18" rx="3" fill="#16a34a"/>
-<text x="342.4" y="246" font-size="11" fill="#1e293b">2.439 ms (800 rows)</text>
+<text x="342.4" y="246" font-size="11" fill="#1e293b">2.351 ms (800 rows)</text>
 <text x="320" y="276" font-size="12" text-anchor="end">unique (800x800) — vectorized_hash</text>
-<rect x="332" y="263" width="2.8" height="18" rx="3" fill="#0d9488"/>
-<text x="342.8" y="276" font-size="11" fill="#1e293b">2.945 ms (800 rows)</text>
+<rect x="332" y="263" width="3.5" height="18" rx="3" fill="#0d9488"/>
+<text x="343.5" y="276" font-size="11" fill="#1e293b">3.504 ms (800 rows)</text>
 <text x="320" y="306" font-size="12" text-anchor="end">unique (800x800) — index_nested_loop</text>
-<rect x="332" y="293" width="24.2" height="18" rx="3" fill="#f59e0b"/>
-<text x="364.2" y="306" font-size="11" fill="#1e293b">25.072 ms (800 rows)</text>
+<rect x="332" y="293" width="24.7" height="18" rx="3" fill="#f59e0b"/>
+<text x="364.7" y="306" font-size="11" fill="#1e293b">24.728 ms (800 rows)</text>
 <text x="320" y="336" font-size="12" text-anchor="end">skewed (400x400) — nested_loop</text>
-<rect x="332" y="323" width="40.3" height="18" rx="3" fill="#dc2626"/>
-<text x="380.3" y="336" font-size="11" fill="#1e293b">41.777 ms (16000 rows)</text>
+<rect x="332" y="323" width="38.1" height="18" rx="3" fill="#dc2626"/>
+<text x="378.1" y="336" font-size="11" fill="#1e293b">38.130 ms (16000 rows)</text>
 <text x="320" y="366" font-size="12" text-anchor="end">skewed (400x400) — hash</text>
-<rect x="332" y="353" width="23.3" height="18" rx="3" fill="#16a34a"/>
-<text x="363.3" y="366" font-size="11" fill="#1e293b">24.159 ms (16000 rows)</text>
+<rect x="332" y="353" width="24.1" height="18" rx="3" fill="#16a34a"/>
+<text x="364.1" y="366" font-size="11" fill="#1e293b">24.114 ms (16000 rows)</text>
 <text x="320" y="396" font-size="12" text-anchor="end">skewed (400x400) — vectorized_hash</text>
-<rect x="332" y="383" width="22.3" height="18" rx="3" fill="#0d9488"/>
-<text x="362.3" y="396" font-size="11" fill="#1e293b">23.172 ms (16000 rows)</text>
+<rect x="332" y="383" width="22.4" height="18" rx="3" fill="#0d9488"/>
+<text x="362.4" y="396" font-size="11" fill="#1e293b">22.402 ms (16000 rows)</text>
 <text x="320" y="426" font-size="12" text-anchor="end">skewed (400x400) — index_nested_loop</text>
 <rect x="332" y="413" width="450.0" height="18" rx="3" fill="#f59e0b"/>
-<text x="790.0" y="426" font-size="11" fill="#1e293b">466.701 ms (16000 rows)</text>
+<text x="790.0" y="426" font-size="11" fill="#1e293b">450.072 ms (16000 rows)</text>
 <text x="320" y="456" font-size="12" text-anchor="end">selective (800x200) — nested_loop</text>
-<rect x="332" y="443" width="19.5" height="18" rx="3" fill="#dc2626"/>
-<text x="359.5" y="456" font-size="11" fill="#1e293b">20.244 ms (83 rows)</text>
+<rect x="332" y="443" width="19.0" height="18" rx="3" fill="#dc2626"/>
+<text x="359.0" y="456" font-size="11" fill="#1e293b">18.957 ms (83 rows)</text>
 <text x="320" y="486" font-size="12" text-anchor="end">selective (800x200) — hash</text>
 <rect x="332" y="473" width="2.0" height="18" rx="3" fill="#16a34a"/>
-<text x="342.0" y="486" font-size="11" fill="#1e293b">1.023 ms (83 rows)</text>
+<text x="342.0" y="486" font-size="11" fill="#1e293b">1.522 ms (83 rows)</text>
 <text x="320" y="516" font-size="12" text-anchor="end">selective (800x200) — vectorized_hash</text>
 <rect x="332" y="503" width="2.0" height="18" rx="3" fill="#0d9488"/>
-<text x="342.0" y="516" font-size="11" fill="#1e293b">1.155 ms (83 rows)</text>
+<text x="342.0" y="516" font-size="11" fill="#1e293b">1.273 ms (83 rows)</text>
 <text x="320" y="546" font-size="12" text-anchor="end">selective (800x200) — index_nested_loop</text>
-<rect x="332" y="533" width="3.4" height="18" rx="3" fill="#f59e0b"/>
-<text x="343.4" y="546" font-size="11" fill="#1e293b">3.494 ms (83 rows)</text>
+<rect x="332" y="533" width="3.9" height="18" rx="3" fill="#f59e0b"/>
+<text x="343.9" y="546" font-size="11" fill="#1e293b">3.876 ms (83 rows)</text>
 </svg>

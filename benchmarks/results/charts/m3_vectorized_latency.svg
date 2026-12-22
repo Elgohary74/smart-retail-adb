@@ -6,60 +6,60 @@
 <line x1="332.0" y1="72" x2="332.0" y2="558" stroke="#e2e8f0" stroke-width="1"/>
 <text x="332.0" y="576" font-size="11" fill="#64748b" text-anchor="middle">0.00</text>
 <line x1="444.5" y1="72" x2="444.5" y2="558" stroke="#e2e8f0" stroke-width="1"/>
-<text x="444.5" y="576" font-size="11" fill="#64748b" text-anchor="middle">2.89</text>
+<text x="444.5" y="576" font-size="11" fill="#64748b" text-anchor="middle">3.04</text>
 <line x1="557.0" y1="72" x2="557.0" y2="558" stroke="#e2e8f0" stroke-width="1"/>
-<text x="557.0" y="576" font-size="11" fill="#64748b" text-anchor="middle">5.77</text>
+<text x="557.0" y="576" font-size="11" fill="#64748b" text-anchor="middle">6.08</text>
 <line x1="669.5" y1="72" x2="669.5" y2="558" stroke="#e2e8f0" stroke-width="1"/>
-<text x="669.5" y="576" font-size="11" fill="#64748b" text-anchor="middle">8.66</text>
+<text x="669.5" y="576" font-size="11" fill="#64748b" text-anchor="middle">9.12</text>
 <line x1="782.0" y1="72" x2="782.0" y2="558" stroke="#e2e8f0" stroke-width="1"/>
-<text x="782.0" y="576" font-size="11" fill="#64748b" text-anchor="middle">11.54</text>
+<text x="782.0" y="576" font-size="11" fill="#64748b" text-anchor="middle">12.16</text>
 <text x="557.0" y="594" font-size="12" fill="#334155" text-anchor="middle">Median latency (ms) — lower is faster</text>
 <text x="320" y="96" font-size="12" text-anchor="end">row / selective_filter / row</text>
-<rect x="332" y="83" width="370.1" height="18" rx="3" fill="#64748b"/>
-<text x="710.1" y="96" font-size="11" fill="#1e293b">9.494 ms</text>
+<rect x="332" y="83" width="355.7" height="18" rx="3" fill="#64748b"/>
+<text x="695.7" y="96" font-size="11" fill="#1e293b">9.610 ms</text>
 <text x="320" y="126" font-size="12" text-anchor="end">row / selective_filter / vectorized (bs=64)</text>
-<rect x="332" y="113" width="328.8" height="18" rx="3" fill="#2563eb"/>
-<text x="668.8" y="126" font-size="11" fill="#1e293b">8.435 ms</text>
+<rect x="332" y="113" width="318.8" height="18" rx="3" fill="#2563eb"/>
+<text x="658.8" y="126" font-size="11" fill="#1e293b">8.614 ms</text>
 <text x="320" y="156" font-size="12" text-anchor="end">row / selective_filter / vectorized (bs=256)</text>
-<rect x="332" y="143" width="314.6" height="18" rx="3" fill="#2563eb"/>
-<text x="654.6" y="156" font-size="11" fill="#1e293b">8.071 ms</text>
+<rect x="332" y="143" width="302.1" height="18" rx="3" fill="#2563eb"/>
+<text x="642.1" y="156" font-size="11" fill="#1e293b">8.162 ms</text>
 <text x="320" y="186" font-size="12" text-anchor="end">row / selective_filter / vectorized (bs=1024)</text>
-<rect x="332" y="173" width="287.8" height="18" rx="3" fill="#2563eb"/>
-<text x="627.8" y="186" font-size="11" fill="#1e293b">7.383 ms</text>
+<rect x="332" y="173" width="274.7" height="18" rx="3" fill="#2563eb"/>
+<text x="614.7" y="186" font-size="11" fill="#1e293b">7.423 ms</text>
 <text x="320" y="216" font-size="12" text-anchor="end">row / compound_boolean / row</text>
 <rect x="332" y="203" width="450.0" height="18" rx="3" fill="#64748b"/>
-<text x="790.0" y="216" font-size="11" fill="#1e293b">11.545 ms</text>
+<text x="790.0" y="216" font-size="11" fill="#1e293b">12.159 ms</text>
 <text x="320" y="246" font-size="12" text-anchor="end">row / compound_boolean / vectorized (bs=64)</text>
-<rect x="332" y="233" width="376.3" height="18" rx="3" fill="#2563eb"/>
-<text x="716.3" y="246" font-size="11" fill="#1e293b">9.653 ms</text>
+<rect x="332" y="233" width="381.8" height="18" rx="3" fill="#2563eb"/>
+<text x="721.8" y="246" font-size="11" fill="#1e293b">10.316 ms</text>
 <text x="320" y="276" font-size="12" text-anchor="end">row / compound_boolean / vectorized (bs=256)</text>
-<rect x="332" y="263" width="352.1" height="18" rx="3" fill="#2563eb"/>
-<text x="692.1" y="276" font-size="11" fill="#1e293b">9.033 ms</text>
+<rect x="332" y="263" width="349.1" height="18" rx="3" fill="#2563eb"/>
+<text x="689.1" y="276" font-size="11" fill="#1e293b">9.433 ms</text>
 <text x="320" y="306" font-size="12" text-anchor="end">row / compound_boolean / vectorized (bs=1024)</text>
-<rect x="332" y="293" width="355.1" height="18" rx="3" fill="#2563eb"/>
-<text x="695.1" y="306" font-size="11" fill="#1e293b">9.111 ms</text>
+<rect x="332" y="293" width="358.3" height="18" rx="3" fill="#2563eb"/>
+<text x="698.3" y="306" font-size="11" fill="#1e293b">9.681 ms</text>
 <text x="320" y="336" font-size="12" text-anchor="end">column / selective_filter / row</text>
-<rect x="332" y="323" width="327.6" height="18" rx="3" fill="#64748b"/>
-<text x="667.6" y="336" font-size="11" fill="#1e293b">8.405 ms</text>
+<rect x="332" y="323" width="312.8" height="18" rx="3" fill="#64748b"/>
+<text x="652.8" y="336" font-size="11" fill="#1e293b">8.451 ms</text>
 <text x="320" y="366" font-size="12" text-anchor="end">column / selective_filter / vectorized (bs=64)</text>
-<rect x="332" y="353" width="228.1" height="18" rx="3" fill="#2563eb"/>
-<text x="568.1" y="366" font-size="11" fill="#1e293b">5.851 ms</text>
+<rect x="332" y="353" width="212.6" height="18" rx="3" fill="#2563eb"/>
+<text x="552.6" y="366" font-size="11" fill="#1e293b">5.744 ms</text>
 <text x="320" y="396" font-size="12" text-anchor="end">column / selective_filter / vectorized (bs=256)</text>
-<rect x="332" y="383" width="214.6" height="18" rx="3" fill="#2563eb"/>
-<text x="554.6" y="396" font-size="11" fill="#1e293b">5.505 ms</text>
+<rect x="332" y="383" width="203.4" height="18" rx="3" fill="#2563eb"/>
+<text x="543.4" y="396" font-size="11" fill="#1e293b">5.496 ms</text>
 <text x="320" y="426" font-size="12" text-anchor="end">column / selective_filter / vectorized (bs=1024)</text>
-<rect x="332" y="413" width="201.0" height="18" rx="3" fill="#2563eb"/>
-<text x="541.0" y="426" font-size="11" fill="#1e293b">5.157 ms</text>
+<rect x="332" y="413" width="204.1" height="18" rx="3" fill="#2563eb"/>
+<text x="544.1" y="426" font-size="11" fill="#1e293b">5.515 ms</text>
 <text x="320" y="456" font-size="12" text-anchor="end">column / compound_boolean / row</text>
-<rect x="332" y="443" width="430.4" height="18" rx="3" fill="#64748b"/>
-<text x="770.4" y="456" font-size="11" fill="#1e293b">11.043 ms</text>
+<rect x="332" y="443" width="409.0" height="18" rx="3" fill="#64748b"/>
+<text x="749.0" y="456" font-size="11" fill="#1e293b">11.052 ms</text>
 <text x="320" y="486" font-size="12" text-anchor="end">column / compound_boolean / vectorized (bs=64)</text>
-<rect x="332" y="473" width="309.4" height="18" rx="3" fill="#2563eb"/>
-<text x="649.4" y="486" font-size="11" fill="#1e293b">7.939 ms</text>
+<rect x="332" y="473" width="313.3" height="18" rx="3" fill="#2563eb"/>
+<text x="653.3" y="486" font-size="11" fill="#1e293b">8.465 ms</text>
 <text x="320" y="516" font-size="12" text-anchor="end">column / compound_boolean / vectorized (bs=256)</text>
-<rect x="332" y="503" width="304.0" height="18" rx="3" fill="#2563eb"/>
-<text x="644.0" y="516" font-size="11" fill="#1e293b">7.800 ms</text>
+<rect x="332" y="503" width="292.3" height="18" rx="3" fill="#2563eb"/>
+<text x="632.3" y="516" font-size="11" fill="#1e293b">7.899 ms</text>
 <text x="320" y="546" font-size="12" text-anchor="end">column / compound_boolean / vectorized (bs=1024)</text>
-<rect x="332" y="533" width="284.8" height="18" rx="3" fill="#2563eb"/>
-<text x="624.8" y="546" font-size="11" fill="#1e293b">7.306 ms</text>
+<rect x="332" y="533" width="279.6" height="18" rx="3" fill="#2563eb"/>
+<text x="619.6" y="546" font-size="11" fill="#1e293b">7.555 ms</text>
 </svg>
