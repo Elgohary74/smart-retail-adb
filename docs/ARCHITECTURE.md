@@ -1,6 +1,6 @@
 # Smart Retail DB — Architecture
 
-> **Status:** Milestones 1–5 and Milestone 6 Issue #20 (Component Integration) implemented. Remaining M6 work: retail workflows (#21), benchmark suite (#22), performance/fault-tolerance evaluation (#23), and final report/demo (#24).
+> **Status:** Milestones 1–5 and Milestone 6 Issues #20–#21 implemented (Component Integration & End-to-End Smart Retail Workflows). Remaining M6 work: benchmark suite (#22), performance/scalability/fault-tolerance evaluation (#23), and final report/demo (#24).
 >
 > **Note:** `docs/architecture.md` (lowercase) is a legacy file and is intentionally ignored. This file (`docs/ARCHITECTURE.md`) is the authoritative architecture reference for the repository.
 
@@ -148,6 +148,7 @@ smart-retail-adb/
 │       ├── optimizer.py              # Table/column stats (MVCC-aware), selectivity, cost model, plan selection
 │       ├── orm.py                    # Lightweight MVCC-aware ORM `Table` API
 │       ├── query.py                  # Recursive-descent SQL SELECT parser, AST, binder, 3-valued evaluator
+│       ├── retail.py                 # `RetailStore` transactional end-to-end retail workflows (M6 #21)
 │       ├── vector.py                 # Fixed-dimensional MVCC-aware `VectorStore` & exact top-k search
 │       ├── vectorized.py             # `RecordBatch`, vectorized filter/projection, batch scan executor
 │       ├── distributed/              # Node RPC, transports, sharding, Raft, 2PC, distributed vector search
@@ -166,12 +167,13 @@ smart-retail-adb/
 │       │   ├── schema.py             # `Column`, `TableSchema`, `VALID_DTYPES`, validation, serialization
 │       │   └── table.py              # `StorageTable`: facade over `BufferPool` and `RowLayout`/`ColumnLayout`
 │       └── txn/                      # MVCC, Strict 2PL LockManager, CRC32 WAL & ARIES recovery
-├── tests/                            # 24 unittest modules (M1–M5 + tests/test_integration.py for M6 #20)
+├── tests/                            # 25 unittest modules (M1–M5 + integration & retail workflow tests)
 └── workloads/
     ├── generate_retail_data.py       # Deterministic generator (Products, Customers, Orders, OrderItems, Inventory)
     ├── generate_tpch_subset.py       # Deterministic 4-table TPC-H subset, 5 queries, reference evaluators
     ├── retail_distributed_demo.py    # End-to-end M5 distributed demo
-    └── retail_order_txn.py           # End-to-end M4 concurrent order & crash-recovery demo
+    ├── retail_order_txn.py           # End-to-end M4 concurrent order & crash-recovery demo
+    └── retail_workflow_demo.py       # End-to-end M6 Smart Retail workflow CLI demo (#21)
 ```
 
 ### 2.2 Untracked / Ignored Local Directories
@@ -792,8 +794,13 @@ Metadata files (`catalog.json`, `indexes.json`, `txn_meta.json`, `raft_state.jso
 
 ## 8. Current Scope & Remaining Milestones
 
-- **Implemented:** Storage Engine (M1), Indexing (M2), Query Engine & Optimization (M3 Issues #2–#8), Transactions & Recovery (M4 Issues #9–#13), Distributed Database & Vector Search (M5 Issues #14–#19), and Component Integration (M6 Issue #20).
-- **Remaining (M6):** End-to-end retail workflows (#21), benchmark suite (#22), performance/scalability/fault-tolerance evaluation (#23), and final report/demo (#24).
+- **Implemented:** Storage Engine (M1), Indexing (M2), Query Engine & Optimization (M3 Issues #2–#8), Transactions & Recovery (M4 Issues #9–#13), Distributed Database & Vector Search (M5 Issues #14–#19), Component Integration (M6 Issue #20), and End-to-End Smart Retail Workflows (M6 Issue #21).
+- **Remaining (M6):** Benchmark suite (#22), performance/scalability/fault-tolerance evaluation (#23), and final report/demo (#24).
+
+### M6 Issue #21 Smart Retail Workflows
+
+- **`src/smartdb/retail.py`:** `RetailStore` manages the 5 standard retail tables (`Products`, `Customers`, `Orders`, `OrderItems`, `Inventory`) with `BPLUS` indexes on primary/join keys. It supports product CRUD (keeping `Products.stock` and `Inventory.quantity_on_hand` in sync), customer CRUD, atomic multi-item `place_order()` inside a single transaction (raising `InsufficientStockError` and rolling back cleanly on stock shortages or mid-order failures), and multi-table `INNER JOIN` queries (`customer_orders`, `order_details`, `product_inventory`).
+- **Demo & tests:** `workloads/retail_workflow_demo.py` provides a self-contained CLI walkthrough (optional `--db` and `--layout`); `tests/test_retail_workflows.py` verifies CRUD, joins on row/column layouts, rollbacks, persistence, and the CLI demo runner.
 
 ### M6 Issue #20 Integration Highlights & Known Limits
 

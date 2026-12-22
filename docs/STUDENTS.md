@@ -407,6 +407,7 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 | `tests/test_vector_search.py` | Local exact top-k `VectorStore` persistence, validation, and reference baseline (M5) |
 | `tests/test_distributed_vector.py` | Distributed exact top-k merging, deduplication, and strict/partial shard failure (M5) |
 | `tests/test_integration.py` | End-to-end M1–M6 integration: protocols, exports, MVCC everywhere, WAL + B+Tree rebuild, Raft-replicated shards + SQL/indexes, 2PC updates/deletes, and multi-table distributed vector search (M6 #20) |
+| `tests/test_retail_workflows.py` | `RetailStore` CRUD, transactional multi-item orders, rollbacks, multi-table JOINs on row/column layouts, persistence, and CLI demo (M6 #21) |
 
 ---
 
@@ -488,4 +489,16 @@ Milestone 6 Issue #20 connects all seven layers into one consistent database:
   - Multiple `DistributedVectorStore` tables can share one cluster safely (each RPC passes its `table` and `dim`).
 - **One set of contracts:** `src/smartdb/interfaces.py` defines runtime-checkable protocols for all major layers, and `import smartdb` re-exports key M4 and M5 classes alongside M1–M3.
 - **End-to-end check:** Run `PYTHONPATH=src python3 -m unittest tests/test_integration.py -v` to watch every layer work together.
+
+### End-to-End Smart Retail Workflows (M6 Issue #21)
+
+`src/smartdb/retail.py` wraps the 5 retail tables (`Products`, `Customers`, `Orders`, `OrderItems`, `Inventory`) in a simple `RetailStore` class:
+- `create_product` / `update_product` keep `Products.stock` and `Inventory.quantity_on_hand` in sync inside a transaction.
+- `place_order` handles multi-item orders atomically — if the second item runs out of stock or an error happens mid-order, the whole transaction rolls back with no partial changes.
+- `customer_orders`, `order_details`, and `product_inventory` run real multi-table SQL `INNER JOIN` queries.
+
+Run the CLI walkthrough with:
+```bash
+PYTHONPATH=src python3 workloads/retail_workflow_demo.py
+```
 

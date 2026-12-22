@@ -180,10 +180,11 @@ All M3 benchmarks follow the reproducible protocol: **1 warm-up pass + 5 measure
 | **M5** | `benchmarks/benchmark_vector.py` | [benchmarks/results/m5_vector.csv](benchmarks/results/m5_vector.csv) | `PYTHONPATH=src:. python3 benchmarks/benchmark_vector.py` |
 | **M5** | `benchmarks/benchmark_distributed_vector.py` | [benchmarks/results/m5_distributed_vector.csv](benchmarks/results/m5_distributed_vector.csv) | `PYTHONPATH=src:. python3 benchmarks/benchmark_distributed_vector.py` |
 
-Run the M4 retail crash-recovery demo and M5 distributed demo:
+Run the M4 crash-recovery demo, M5 distributed demo, and M6 retail workflow demo:
 ```bash
 PYTHONPATH=src python3 workloads/retail_order_txn.py
 PYTHONPATH=src python3 workloads/retail_distributed_demo.py
+PYTHONPATH=src python3 workloads/retail_workflow_demo.py
 ```
 
 ### Declared scope and known limits (M1–M3)
