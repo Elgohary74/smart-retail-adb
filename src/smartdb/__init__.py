@@ -84,6 +84,7 @@ from .optimizer import (
     estimate_selectivity,
 )
 from .orm import Table
+from .retail import InsufficientStockError, RetailStore
 from .query import (
     Comparison,
     JoinClause,
@@ -219,4 +220,6 @@ __all__ = [
     "Transport",
     "TwoPhaseCommitCoordinator",
     "TwoPhaseParticipant",
+    "InsufficientStockError",
+    "RetailStore",
 ]
