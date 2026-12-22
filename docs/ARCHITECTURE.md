@@ -1,6 +1,6 @@
 # Smart Retail DB — Architecture
 
-> **Status:** Milestones 1 and 2 implemented (Storage Engine Foundation & Advanced Indexing), plus Milestone 3 Issues #2–#7 (Query Engine Interfaces, Lightweight ORM API, SQL-like `SELECT` & Filtering, Vectorized Query Execution, `INNER JOIN` Algorithms, Cost-Based Query Optimization, and `EXPLAIN` Visualization).
+> **Status:** Milestones 1, 2, and 3 implemented (Storage Engine Foundation, Advanced Indexing, Query Engine Interfaces, ORM API, SQL-like `SELECT` & Filtering, Vectorized Execution, `INNER JOIN` Algorithms, Cost-Based Optimizer, `EXPLAIN` Visualization, and TPC-H Subset Benchmarks).
 >
 > **Note:** `docs/architecture.md` (lowercase) is a legacy file and is intentionally ignored. This file (`docs/ARCHITECTURE.md`) is the authoritative architecture reference for the repository.
 
@@ -116,9 +116,11 @@ smart-retail-adb/
 │   ├── benchmark_vectorized.py       # Row-by-row vs vectorized batch SELECT benchmark
 │   ├── benchmark_joins.py            # Nested-loop vs hash vs index nested-loop JOIN benchmark
 │   ├── benchmark_optimizer.py        # Optimizer estimated cost vs measured time benchmark
+│   ├── benchmark_tpch.py             # TPC-H subset benchmark comparing plans against reference output
 │   └── results/
 │       ├── m3_joins.csv              # Measured M3 INNER JOIN benchmark results
 │       ├── m3_optimizer.csv          # Measured M3 cost-based optimizer benchmark results
+│       ├── m3_tpch.csv               # Measured M3 TPC-H subset benchmark results
 │       └── m3_vectorized.csv         # Measured M3 vectorized execution benchmark results
 ├── docs/
 │   ├── ARCHITECTURE.md               # Authoritative architecture, interfaces, file map, and Mermaid diagrams
@@ -160,10 +162,12 @@ smart-retail-adb/
 │   ├── test_orm_and_interfaces.py    # Protocol conformance, ORM `Table` CRUD/find/range/batches, validation errors
 │   ├── test_query.py                 # SELECT parser, precedence, NULL logic, parameterization, index range scans
 │   ├── test_storage.py               # PageFile, BufferPool (multi-stream, pins), schemas, layouts, backends
+│   ├── test_tpch.py                  # Deterministic TPC-H generator & reference checks across all plans
 │   ├── test_vectorized.py            # RecordBatch, equivalence with row-by-row, batch sizes, NULLs, errors
 │   └── test_workload.py              # Synthetic 5-table retail workload generator & incremental append test
 └── workloads/
-    └── generate_retail_data.py       # Deterministic generator (Products, Customers, Orders, OrderItems, Inventory)
+    ├── generate_retail_data.py       # Deterministic generator (Products, Customers, Orders, OrderItems, Inventory)
+    └── generate_tpch_subset.py       # Deterministic 4-table TPC-H subset, 5 queries, reference evaluators
 ```
 
 ### 2.2 Untracked / Ignored Local Directories
@@ -241,6 +245,7 @@ Uses Python's standard `unittest` framework (run with `PYTHONPATH=src python -m 
 | Path | Role |
 | --- | --- |
 | `tests/test_storage.py` | Tests `PageFile`, multi-stream `BufferPool` (FIFO/LRU, pinning, unregister), `TableSchema`, `RowLayout` and `ColumnLayout` CRUD & projection I/O savings, `TransformingBackend`, `LocalObjectStore`, and `StorageTable` persistence. |
+| `tests/test_tpch.py` | Tests deterministic TPC-H subset generation and verifies all 5 adapted queries against independent pure-Python reference evaluators across every valid physical plan and both `row`/`column` layouts. |
 | `tests/test_indexes.py` | Tests `BPlusTree` splits/duplicates/range/remove, `LSMTree` flush/reload/tombstones/compaction/reset, and `choose_index_type`. |
 | `tests/test_joins.py` | Tests `nested_loop`, `hash`, `index_nested_loop` (`BPLUS` and `LSM`), and `auto` `INNER JOIN` equivalence, duplicate keys, empty inputs, `NULL` exclusion, swapped `ON`, qualified/unqualified projection, post-join parameterized `WHERE`, and error handling. |
 | `tests/test_optimizer.py` | Tests statistics collection (`row`/`column`), selectivity estimation for all operators, distribution-driven plan selection (single-table and join), `force_plan`, `ExecutionReport` metrics, and invalid query/plan rejection. |
@@ -260,10 +265,13 @@ Uses Python's standard `unittest` framework (run with `PYTHONPATH=src python -m 
 | `benchmarks/benchmark_vectorized.py` | Benchmarks row-by-row vs. vectorized `SELECT` execution across layouts and batch sizes, asserts output equivalence on every run, and saves per-repeat + median rows to `benchmarks/results/m3_vectorized.csv`. |
 | `benchmarks/benchmark_joins.py` | Benchmarks `nested_loop`, `hash`, and `index_nested_loop` (`BPLUS`) across `unique`, `skewed`, and `selective` distributions, asserts multiset equivalence, and saves per-repeat + median rows to `benchmarks/results/m3_joins.csv`. |
 | `benchmarks/benchmark_optimizer.py` | Compares optimizer estimated cost and cardinality against measured elapsed time and buffer reads across 6 single-table and join scenarios, saving results to `benchmarks/results/m3_optimizer.csv`. |
+| `benchmarks/benchmark_tpch.py` | Evaluates all 5 adapted TPC-H queries across every valid plan (`table_scan`, `vectorized_scan`, `index_range_scan`, `nested_loop`, `hash`, `index_nested_loop`), verifies output against `reference_result()`, and saves raw + median rows to `benchmarks/results/m3_tpch.csv`. |
 | `benchmarks/results/m3_joins.csv` | Tracked raw + median benchmark results from `benchmark_joins.py` (seed 42, 3 repeats). |
 | `benchmarks/results/m3_optimizer.csv` | Tracked optimizer estimate vs. measured timing results from `benchmark_optimizer.py` (seed 42, 3 repeats). |
+| `benchmarks/results/m3_tpch.csv` | Tracked TPC-H subset benchmark results (200 customers, 600 orders, 200 parts, 1,800 lineitems, seed 42, 3 repeats). |
 | `benchmarks/results/m3_vectorized.csv` | Tracked raw + median benchmark results from `benchmark_vectorized.py` (5,000 rows, seed 42, batch sizes 64/256/1024, 3 repeats). |
 | `workloads/generate_retail_data.py` | Deterministically populates `Products`, `Customers`, `Orders`, `OrderItems`, and `Inventory` via `SmartRetailDB` (supports `--backend page\|objects`, `--layout row\|column`, and incremental appends). |
+| `workloads/generate_tpch_subset.py` | Deterministically generates the 4-table TPC-H subset (`Customer`, `Orders`, `Lineitem`, `Part`), creates `BPLUS` indexes, defines the 5 adapted queries (`TPCH_QUERIES`), and provides pure-Python `reference_result()` evaluators. |
 
 ---
 
@@ -513,6 +521,26 @@ Projection (columns=['Orders.order_id', 'Customers.name']) [est_rows=59.4, est_c
 }
 ```
 
+### 4.9 TPC-H Subset & Query Benchmarks (`workloads/generate_tpch_subset.py`, `benchmarks/benchmark_tpch.py`)
+
+A deterministic 4-table TPC-H schema (`Customer`, `Orders`, `Lineitem`, `Part`) with `BPLUS` indexes on `Customer.c_custkey`, `Orders.o_orderkey`, `Orders.o_custkey`, `Lineitem.l_shipdate`, and `Part.p_partkey` evaluates 5 adapted TPC-H queries against independent pure-Python reference evaluators:
+
+| Query | Adapted TPC-H Stage | Supported Operations |
+| --- | --- | --- |
+| `TPCH_Q6_FILTER` | Q6 scan/filter stage | Projection, ISO date/numeric range comparisons, multi-predicate `AND` |
+| `TPCH_Q1_FILTER` | Q1 scan/filter stage | Projection, indexed string date range filter (`<=`) |
+| `TPCH_Q19_FILTER` | Q19 filter stage | Projection, parenthesized `OR` of `AND` predicates |
+| `TPCH_Q3_JOIN` | Q3 core join stage | Two-table `INNER JOIN`, post-join `AND` filter, qualified projection |
+| `TPCH_Q12_JOIN` | Q12 core join stage | Fact-to-dimension `INNER JOIN`, post-join date range filter |
+
+- **Reproduce saved benchmark (`benchmarks/results/m3_tpch.csv`):**
+  ```bash
+  PYTHONPATH=src python benchmarks/benchmark_tpch.py --customers 200 --orders 600 --parts 200 --lineitems-per-order 3 --seed 42 --repeats 3
+  ```
+- **Dataset config:** 200 customers, 600 orders, 200 parts, 1,800 lineitems, `row` layout, `seed=42`, 3 repeats.
+- **Note on cardinality estimate:** String date range predicates (such as `l_shipdate <= '1998-09-02'` in `TPCH_Q1_FILTER`) fall back to the optimizer's default `0.33` range selectivity because linear interpolation currently applies to numeric columns only.
+- **Unsupported TPC-H features (intentionally excluded in M3):** `GROUP BY`, `HAVING`, `ORDER BY`, `LIMIT`/`TOP`, aggregate functions (`SUM`, `AVG`, `COUNT`, `MIN`, `MAX`), `CASE WHEN`, `LIKE`, `IN`, `BETWEEN`, correlated/uncorrelated subqueries, `EXISTS`/`NOT EXISTS`, 3+-way joins, outer joins (`LEFT`/`RIGHT`/`FULL`), and computed arithmetic expressions (`l_extendedprice * (1 - l_discount)`).
+
 ---
 
 ## 5. Detailed Subsystem Architecture
@@ -750,6 +778,5 @@ Both `catalog.json` and `indexes.json`, as well as LSM run flushes, are written 
 
 ## 8. Current Scope & Remaining Milestones
 
-- **Implemented:** Storage Engine (M1), Indexing (M2), Query Engine Interfaces & ORM API (M3 Issue #2), SQL-like `SELECT` & Filtering (M3 Issue #3), Vectorized Query Execution (M3 Issue #4), `INNER JOIN` Algorithms (M3 Issue #5), Cost-Based Query Optimization (M3 Issue #6), `EXPLAIN` & Query Plan Visualization (M3 Issue #7).
-- **Planned next in M3 (Issue #8):** TPC-H subset and query benchmarks.
+- **Implemented:** Storage Engine (M1), Indexing (M2), and Query Engine & Optimization (M3 Issues #2–#8: Interfaces, ORM API, SQL-like `SELECT` & Filtering, Vectorized Execution, `INNER JOIN` Algorithms, Cost-Based Optimizer, `EXPLAIN` Visualization, and TPC-H Subset Benchmarks).
 - **Planned in M4–M5:** Transactions, MVCC, WAL, crash recovery, locking, isolation levels (M4); distributed nodes, sharding, replication/Raft, distributed transactions, vector search (M5).
