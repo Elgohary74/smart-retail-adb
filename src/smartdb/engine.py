@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 from .indexes.manager import IndexManager
 from .interfaces import (
@@ -15,7 +15,16 @@ from .interfaces import (
     ValidationError,
 )
 from .orm import Table
-from .query import parse_select
+from .query import (
+    Comparison,
+    Parameter,
+    SelectQuery,
+    bind_parameters,
+    evaluate_where,
+    format_expr,
+    parse_select,
+    referenced_columns,
+)
 from .storage.buffer_pool import BufferPool
 from .storage.schema import ColumnSpec, TableSchema
 from .storage.table import StorageTable
@@ -196,16 +205,66 @@ class SmartRetailDB:
         except (KeyError, IndexError):
             return None
 
-    def execute(self, sql: str) -> list[dict[str, Any]]:
-        query = parse_select(sql)
-        table = self._get_table(query.table)
-        if query.field is None:
-            return table.scan()
-        if query.field not in table.fields:
-            raise ColumnNotFoundError(f"Unknown field {query.field!r} in table {query.table!r}")
-        locators = self.index_manager.search(query.table, query.field, query.value)
-        if locators is None:
-            return table.scan(query.field, query.value)
+    def _validate_query_columns(self, table: StorageTable, query: SelectQuery) -> tuple[str, ...]:
+        output_cols = query.columns if query.columns is not None else tuple(table.fields)
+        for col in output_cols:
+            if col not in table.fields:
+                raise ColumnNotFoundError(f"Unknown field {col!r} in table {query.table!r}")
+        for col in referenced_columns(query.where):
+            if col not in table.fields:
+                raise ColumnNotFoundError(f"Unknown field {col!r} in table {query.table!r}")
+        return output_cols
+
+    def _run_select(
+        self, table: StorageTable, query: SelectQuery, output_cols: tuple[str, ...]
+    ) -> list[dict[str, Any]]:
+        where = query.where
+        # Fast path 1: single equality lookup via secondary index.
+        if (
+            isinstance(where, Comparison)
+            and where.op == "="
+            and where.value is not None
+            and self.index_manager.has_index(query.table, where.field)
+        ):
+            locators = self.index_manager.search(query.table, where.field, where.value) or []
+            return self._fetch_matching_rows(table, locators, where, output_cols)
+
+        # Fast path 2: single range comparison via secondary index.
+        if (
+            isinstance(where, Comparison)
+            and where.op in {"<", "<=", ">", ">="}
+            and where.value is not None
+            and self.index_manager.has_index(query.table, where.field)
+        ):
+            low = where.value if where.op in {">", ">="} else None
+            high = where.value if where.op in {"<", "<="} else None
+            try:
+                entries = self.index_manager.range_search(query.table, where.field, low=low, high=high) or []
+            except TypeError as exc:
+                raise ValidationError(
+                    f"Cannot compare column {where.field!r} with {where.value!r}"
+                ) from exc
+            locators = [loc for _, loc in entries]
+            return self._fetch_matching_rows(table, locators, where, output_cols)
+
+        # Fallback: table scan reading only projected and filter columns.
+        read_cols = list(output_cols)
+        for col in referenced_columns(where):
+            if col not in read_cols:
+                read_cols.append(col)
+        results: list[dict[str, Any]] = []
+        for _, record in table.iter_records(columns=read_cols):
+            if evaluate_where(where, record):
+                results.append({col: record[col] for col in output_cols})
+        return results
+
+    def _fetch_matching_rows(
+        self,
+        table: StorageTable,
+        locators: list[tuple[int, int]],
+        where: Comparison,
+        output_cols: tuple[str, ...],
+    ) -> list[dict[str, Any]]:
         results: list[dict[str, Any]] = []
         seen_locators: set[tuple[int, int]] = set()
         for loc in locators:
@@ -214,32 +273,60 @@ class SmartRetailDB:
                 continue
             seen_locators.add(loc_key)
             record = self._safe_get_record(table, loc_key)
-            if record is not None and record.get(query.field) == query.value:
-                results.append(record)
+            if record is not None and evaluate_where(where, record):
+                results.append({col: record[col] for col in output_cols})
         return results
 
-    def execute_result(self, sql: str) -> QueryResult:
-        query = parse_select(sql)
+    def execute(
+        self,
+        sql: str,
+        params: Sequence[Any] | Mapping[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        query = bind_parameters(parse_select(sql), params)
         table = self._get_table(query.table)
-        rows = self.execute(sql)
+        output_cols = self._validate_query_columns(table, query)
+        return self._run_select(table, query, output_cols)
+
+    def execute_result(
+        self,
+        sql: str,
+        params: Sequence[Any] | Mapping[str, Any] | None = None,
+    ) -> QueryResult:
+        query = bind_parameters(parse_select(sql), params)
+        table = self._get_table(query.table)
+        output_cols = self._validate_query_columns(table, query)
+        rows = self._run_select(table, query, output_cols)
         return QueryResult(
-            columns=tuple(table.fields),
+            columns=output_cols,
             rows=rows,
             table=query.table,
-            plan=self.explain(sql),
+            plan=self._format_plan(table, query),
         )
 
-    def explain(self, sql: str) -> str:
+    def _format_plan(self, table: StorageTable, query: SelectQuery) -> str:
+        where = query.where
+        proj = f" PROJECT ({', '.join(query.columns)})" if query.columns is not None else ""
+        if where is None:
+            return f"TABLE SCAN {query.table} (layout={table.layout}){proj}"
+        if isinstance(where, Comparison) and not isinstance(where.value, Parameter) and where.value is not None:
+            kind = self.index_manager.kind(query.table, where.field)
+            if kind and where.op == "=":
+                return f"INDEX LOOKUP {kind} ON {query.table}.{where.field} -> FETCH PAGE/ROW{proj}"
+            if kind and where.op in {"<", "<=", ">", ">="}:
+                return f"INDEX RANGE SCAN {kind} ON {query.table}.{where.field} -> FETCH PAGE/ROW{proj}"
+        return f"TABLE SCAN {query.table} FILTER {format_expr(where)}{proj}"
+
+    def explain(
+        self,
+        sql: str,
+        params: Sequence[Any] | Mapping[str, Any] | None = None,
+    ) -> str:
         query = parse_select(sql)
+        if params is not None:
+            query = bind_parameters(query, params)
         table = self._get_table(query.table)
-        if query.field is None:
-            return f"TABLE SCAN {query.table} (layout={table.layout})"
-        if query.field not in table.fields:
-            raise ColumnNotFoundError(f"Unknown field {query.field!r} in table {query.table!r}")
-        kind = self.index_manager.kind(query.table, query.field)
-        if kind:
-            return f"INDEX LOOKUP {kind} ON {query.table}.{query.field} -> FETCH PAGE/ROW"
-        return f"TABLE SCAN {query.table} FILTER {query.field} = {query.value!r}"
+        self._validate_query_columns(table, query)
+        return self._format_plan(table, query)
 
     def table(self, name: str) -> Table:
         return Table(self, name)

@@ -141,13 +141,31 @@ This is the main coordinator you create to open or create a database directory:
 - Explains whether a query uses a `TABLE SCAN` or an `INDEX LOOKUP` via `explain(sql)`.
 - Gives ORM access via `db.table("Products")`, plus `db.list_tables()` and `db.get_schema("Products")`.
 
-### Query Parser (`src/smartdb/query.py`)
-Currently supports:
+### Query Parser & Evaluator (`src/smartdb/query.py`)
+Smart Retail DB uses a clean recursive-descent parser (no external libraries) supporting a declared subset of SQL `SELECT`:
+
 ```sql
-SELECT * FROM TableName;
-SELECT * FROM TableName WHERE field = literal;
+-- Column projection (only requested columns are read in ColumnLayout!)
+SELECT name, price FROM Products;
+
+-- Comparisons, IS [NOT] NULL, AND / OR / NOT, and parentheses
+SELECT name, price
+FROM Products
+WHERE (category = 'Gear' AND price >= 20 AND price < 100)
+   OR (price IS NULL AND NOT in_stock = TRUE);
 ```
-It uses a strict regex and `ast.literal_eval()` so unsafe inputs like `WHERE product_id = 1 OR 1=1` are rejected immediately with `ValueError`. (Richer SQL syntax comes in Issue #3!)
+
+- **Supported operators:** `=`, `!=` (and `<>`), `<`, `<=`, `>`, `>=`, `IS NULL`, `IS NOT NULL`.
+- **Operator precedence:** `NOT` binds tightest, then `AND`, then `OR` — parentheses override precedence as usual.
+- **3-valued `NULL` logic:** Comparing with `None` (`NULL`) returns "unknown" instead of `True`, so `WHERE price = 10` and `WHERE NOT (price > 10)` both exclude `NULL` rows. Use `IS NULL` or `IS NOT NULL` to match `NULL` values explicitly.
+- **Safe parameterized queries:** Never glue user input directly into SQL strings! Use `?` (positional list/tuple) or `:name` (named dict):
+  ```python
+  db.execute("SELECT name FROM Products WHERE category = ? AND price >= ?", ["Gear", 20.0])
+  db.execute_result("SELECT name, price FROM Products WHERE name = :n", {"n": "Cable"})
+  ```
+  Values like `"Cable' OR 1=1 --"` are stored directly inside AST nodes as plain data, so they can never alter query structure.
+- **Index fast paths:** A single `=` comparison on an indexed column triggers `INDEX LOOKUP`, and a single `<`, `<=`, `>`, or `>=` comparison triggers `INDEX RANGE SCAN` (then re-checks the fetched row so strict `<`/`>` bounds are exact). Compound `WHERE` clauses fall back to a `TABLE SCAN` that reads only projected + filter columns.
+- **Safety:** Unmatched parentheses, trailing statements (`; DROP TABLE ...`), invalid operators, and `OR 1=1` all raise `ValidationError`.
 
 ### Stable Interfaces & Data Models (`src/smartdb/interfaces.py`)
 This file defines the contracts that connect storage, indexes, the query engine, and the ORM:
@@ -245,6 +263,7 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 | `tests/test_indexes.py` | B+ Tree splits/duplicates/range/remove, LSM flush/reload/tombstones/compaction/reset, auto-selection heuristic |
 | `tests/test_engine.py` | `SmartRetailDB` persistence, index maintenance on update/delete, index rebuild on open, SQL safety, CLI parsing |
 | `tests/test_orm_and_interfaces.py` | Runtime `Protocol` checks, ORM `Table` CRUD/find/range/batches on both layouts, `QueryResult`, `execute_result()`, error handling |
+| `tests/test_query.py` | `SELECT` projection, comparisons, `IS [NOT] NULL`, `AND`/`OR`/`NOT` precedence, 3-valued `NULL` logic, parameterized queries, index lookups/range scans, invalid query rejection |
 | `tests/test_workload.py` | 5-table retail workload generator consistency and incremental appends |
 
 ---
