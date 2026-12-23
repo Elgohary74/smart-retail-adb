@@ -11,7 +11,7 @@ from benchmarks.run_suite import SUITES, run_suite
 
 
 class TestBenchmarkSuite(unittest.TestCase):
-    def test_registry_covers_all_10_suites_and_rejects_unknown_name(self) -> None:
+    def test_registry_covers_all_11_suites_and_rejects_unknown_name(self) -> None:
         names = [spec.name for spec in SUITES]
         self.assertEqual(
             names,
@@ -26,6 +26,7 @@ class TestBenchmarkSuite(unittest.TestCase):
                 "distributed",
                 "vector",
                 "distributed_vector",
+                "ann",
             ],
         )
         with tempfile.TemporaryDirectory() as tmp:
