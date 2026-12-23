@@ -604,3 +604,5 @@ If you open a database folder after running Smart Retail DB, here is what every 
 | `2pc_coordinator.json` | Coordinator decision log used by `recover()` after crashes. |
 | `ivf_<table>.json` | Persisted Bonus M7 IVF-Flat centroids and cluster inverted lists. |
 
+
+- **Interactive Web GUI (smartdb-gui):** run python -m smartdb.web_gui to open a local browser studio where you can run SQL queries, view EXPLAIN trees, place orders, trigger ARIES crash recovery, test hybrid vector search, and browse all benchmark charts.

@@ -904,3 +904,5 @@ flowchart TB
     T --> N2
     T --> N3
 ```
+
+- **Interactive Web GUI (src/smartdb/web_gui.py):** zero-dependency ThreadingHTTPServer dashboard (smartdb-gui) exposing live SQL + EXPLAIN, Buffer Pool stats, atomic retail orders, ARIES crash simulator, Exact/IVF-ANN hybrid vector search, Raft/2PC failover demo, and committed SVG benchmark charts.
