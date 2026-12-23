@@ -16,6 +16,7 @@ dist/
 retail_data/
 retail_benchmark_data/
 benchmark_results/
+demo_db/
 *.tmp
 
 # Course brief & local agent tooling
