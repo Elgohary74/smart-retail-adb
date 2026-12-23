@@ -1,6 +1,6 @@
 # Smart Retail DB — Architecture
 
-> **Status:** Milestones 1–5 and Milestone 6 Issues #20–#23 implemented (Integration, Retail Workflows, Reproducible Benchmark Suite, and Evaluation Report). Remaining M6 work: final technical report and demonstration (#24).
+> **Status:** Milestones 1–6 implemented (all required issues #2–#24 complete; optional bonus #25 ANN search deferred pending instructor approval).
 >
 > **Note:** `docs/architecture.md` (lowercase) is a legacy file and is intentionally ignored. This file (`docs/ARCHITECTURE.md`) is the authoritative architecture reference for the repository.
 
@@ -137,6 +137,7 @@ smart-retail-adb/
 │   ├── BENCHMARKS.md                 # Reproducible benchmark suite & command guide (M6 #22)
 │   ├── DISTRIBUTED.md                # M5 distributed architecture, Raft, 2PC, vector search, benchmarks
 │   ├── EVALUATION.md                 # M6 #23 performance, scalability & fault-tolerance evaluation report
+│   ├── FINAL_REPORT.md               # M6 #24 final technical report & deliverables summary
 │   ├── STUDENTS.md                   # Detailed undergraduate guide covering every part of the project
 │   ├── TRANSACTIONS.md               # M4 transactions, MVCC, Strict 2PL, WAL, and ARIES recovery guide
 │   ├── architecture.md               # Legacy M1/M2 notes (ignored — kept untouched)
@@ -173,6 +174,7 @@ smart-retail-adb/
 │       └── txn/                      # MVCC, Strict 2PL LockManager, CRC32 WAL & ARIES recovery
 ├── tests/                            # 26 unittest modules (M1–M5 + integration, retail, benchmark suite tests)
 └── workloads/
+    ├── final_demo.py                 # One-command end-to-end M1–M6 final demonstration (#24)
     ├── generate_retail_data.py       # Deterministic generator (Products, Customers, Orders, OrderItems, Inventory)
     ├── generate_tpch_subset.py       # Deterministic 4-table TPC-H subset, 5 queries, reference evaluators
     ├── retail_distributed_demo.py    # End-to-end M5 distributed demo
@@ -798,8 +800,8 @@ Metadata files (`catalog.json`, `indexes.json`, `txn_meta.json`, `raft_state.jso
 
 ## 8. Current Scope & Remaining Milestones
 
-- **Implemented:** Storage Engine (M1), Indexing (M2), Query Engine & Optimization (M3 Issues #2–#8), Transactions & Recovery (M4 Issues #9–#13), Distributed Database & Vector Search (M5 Issues #14–#19), Component Integration (M6 Issue #20), End-to-End Smart Retail Workflows (M6 Issue #21), Reproducible Benchmark Suite (M6 Issue #22), and Performance/Scalability/Fault-Tolerance Evaluation (M6 Issue #23).
-- **Remaining (M6):** Final technical report and demonstration (#24).
+- **Implemented:** Storage Engine (M1), Indexing (M2), Query Engine & Optimization (M3 Issues #2–#8), Transactions & Recovery (M4 Issues #9–#13), Distributed Database & Vector Search (M5 Issues #14–#19), Component Integration (M6 #20), Smart Retail Workflows (M6 #21), Reproducible Benchmark Suite (M6 #22), Performance/Scalability/Fault-Tolerance Evaluation (M6 #23), and Final Technical Report & Demonstration (M6 #24).
+- **Deferred (optional):** Approximate Nearest-Neighbor Search (Issue #25, bonus, requires instructor approval).
 
 ### M6 Issue #22 Reproducible Benchmark Suite
 

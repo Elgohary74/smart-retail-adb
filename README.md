@@ -16,7 +16,7 @@ Everything — persistent page files, buffer pool, row/column layouts, B+ Tree &
 | **M4 — Transactions & Recovery** | ✅ Done | ACID transaction lifecycle (`db.begin()`, `commit()`, `rollback()`), MVCC snapshots (`xmin`/`xmax`, `vacuum()`), `READ COMMITTED` / `REPEATABLE READ` / `SERIALIZABLE` (Strict 2PL table locks preventing write skew), CRC32 `WriteAheadLog` + `BufferPool` WAL hook, checkpoints & 3-phase ARIES recovery (Analysis/Redo/Undo with CLRs), `LockManager` (`S`/`X` locks + wait-for-graph deadlock detection), transactional `SELECT`/`JOIN` integration, crash-recovery demo & M4 benchmarks |
 | **M5 — Distributed Layer & Vector Search** | ✅ Done | `DatabaseNode` + `InMemoryTransport`/localhost HTTP RPC, deterministic SHA-256 `ShardRouter` & `ShardedCluster`, educational `RaftNode` (leader election, quorum replication, failover, restart catch-up), `TwoPhaseCommitCoordinator` + `TwoPhaseParticipant` (persistent logs, crash recovery), exact top-k `VectorStore` & `DistributedVectorStore` (`cosine`/`euclidean`, dedup, partial-result mode), retail distributed demo & M5 benchmarks + SVG charts |
 
-> **Documentation:** See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for architecture diagrams and interfaces, [docs/TRANSACTIONS.md](docs/TRANSACTIONS.md) for M4, [docs/DISTRIBUTED.md](docs/DISTRIBUTED.md) for M5, [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the unified benchmark suite, [docs/EVALUATION.md](docs/EVALUATION.md) for M6 performance/scalability/fault-tolerance evaluation, and [docs/STUDENTS.md](docs/STUDENTS.md) for a step-by-step student guide.
+> **Documentation:** See [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md) for the complete M1–M6 technical report, [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for architecture diagrams and interfaces, [docs/TRANSACTIONS.md](docs/TRANSACTIONS.md) for M4, [docs/DISTRIBUTED.md](docs/DISTRIBUTED.md) for M5, [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the unified benchmark suite, [docs/EVALUATION.md](docs/EVALUATION.md) for M6 evaluation, and [docs/STUDENTS.md](docs/STUDENTS.md) for a step-by-step student guide.
 
 ---
 
@@ -187,11 +187,12 @@ All M3 benchmarks follow the reproducible protocol: **1 warm-up pass + 5 measure
 | **M5** | `benchmarks/benchmark_vector.py` | [benchmarks/results/m5_vector.csv](benchmarks/results/m5_vector.csv) | `PYTHONPATH=src:. python3 benchmarks/benchmark_vector.py` |
 | **M5** | `benchmarks/benchmark_distributed_vector.py` | [benchmarks/results/m5_distributed_vector.csv](benchmarks/results/m5_distributed_vector.csv) | `PYTHONPATH=src:. python3 benchmarks/benchmark_distributed_vector.py` |
 
-Run the M4 crash-recovery demo, M5 distributed demo, and M6 retail workflow demo:
+Run the **one-command final end-to-end demo (M1–M6)** or individual milestone demos:
 ```bash
+PYTHONPATH=src python3 workloads/final_demo.py
+PYTHONPATH=src python3 workloads/retail_workflow_demo.py
 PYTHONPATH=src python3 workloads/retail_order_txn.py
 PYTHONPATH=src python3 workloads/retail_distributed_demo.py
-PYTHONPATH=src python3 workloads/retail_workflow_demo.py
 ```
 
 ### Declared scope and known limits (M1–M3)
