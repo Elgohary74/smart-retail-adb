@@ -182,11 +182,11 @@ Full methodology, commands, and tables live in [BENCHMARKS.md](BENCHMARKS.md) an
 
 Team members: **Mohamed Radwan**, **Elgohary Mohamed Khedr**, **Osama Ashraf**.
 
-| Team Member | Contribution Summary *(fill in before final submission)* |
+| Team Member | Contribution Summary *(summarized from repository git history)* |
 | --- | --- |
-| Mohamed Radwan | _To be completed by the team_ |
-| Elgohary Mohamed Khedr | _To be completed by the team_ |
-| Osama Ashraf | _To be completed by the team_ |
+| **Mohamed Radwan** | M1–M2 storage/indexing/CLI foundation and refactoring; M3 query processing engine (#2–#8: interfaces/ORM, SQL `SELECT`/filtering, vectorized execution, `INNER JOIN` algorithms, cost-based optimizer, `EXPLAIN` trees, TPC-H subset & charts); M5 distributed layer & exact vector search (#14–#19: `DatabaseNode`/transports, SHA-256 sharding, Raft consensus, 2PC, exact top-k `VectorStore` & `DistributedVectorStore`, M5 benchmarks & demo). |
+| **Elgohary Mohamed Khedr (`Elgohary74`)** | M1–M2 index tests & benchmark evidence completion; M4 transaction & recovery system (#9–#13: transaction lifecycle & write sets, MVCC snapshots/isolation/`vacuum()`, CRC32 WAL & 3-phase ARIES recovery with CLRs, Strict 2PL `LockManager` & wait-for-graph deadlock detection, transactional `SELECT`/`JOIN` integration, M4 crash-recovery demo, benchmarks & `docs/TRANSACTIONS.md`). |
+| **Osama Ashraf (`OsamaAshraf01`)** | Repository packaging/hygiene & M2 index maintenance fixes (update/delete/rebuild-on-open); M6 full system integration (#20–#24: cross-layer MVCC/B+Tree recovery/checkpoint/2PC fixes, Raft-replicated shards, node SQL/index RPCs, end-to-end integration tests, `RetailStore` workflows & CLI demo, unified `benchmarks/run_suite.py`, M1–M5 evaluation & charts, one-command `final_demo.py`, `docs/FINAL_REPORT.md`); Bonus M7 (#25: `HashTextEmbedder`, persistent `IVFIndex` ANN, hybrid SQL filtering, ANN benchmarks & rubric verification). |
 
 ### Deliverables Checklist
 - [x] Source code, automated tests (`146` `unittest` tests), workloads, and benchmarks committed to repository
