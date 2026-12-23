@@ -16,7 +16,7 @@ Everything — persistent page files, buffer pool, row/column layouts, B+ Tree &
 | **M4 — Transactions & Recovery** | ✅ Done | ACID transaction lifecycle (`db.begin()`, `commit()`, `rollback()`), MVCC snapshots (`xmin`/`xmax`, `vacuum()`), `READ COMMITTED` / `REPEATABLE READ` / `SERIALIZABLE` (Strict 2PL table locks preventing write skew), CRC32 `WriteAheadLog` + `BufferPool` WAL hook, checkpoints & 3-phase ARIES recovery (Analysis/Redo/Undo with CLRs), `LockManager` (`S`/`X` locks + wait-for-graph deadlock detection), transactional `SELECT`/`JOIN` integration, crash-recovery demo & M4 benchmarks |
 | **M5 — Distributed Layer & Vector Search** | ✅ Done | `DatabaseNode` + `InMemoryTransport`/localhost HTTP RPC, deterministic SHA-256 `ShardRouter` & `ShardedCluster`, educational `RaftNode` (leader election, quorum replication, failover, restart catch-up), `TwoPhaseCommitCoordinator` + `TwoPhaseParticipant` (persistent logs, crash recovery), exact top-k `VectorStore` & `DistributedVectorStore` (`cosine`/`euclidean`, dedup, partial-result mode), retail distributed demo & M5 benchmarks + SVG charts |
 
-> **Documentation:** See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for architecture diagrams and interfaces, [docs/TRANSACTIONS.md](docs/TRANSACTIONS.md) for M4, [docs/DISTRIBUTED.md](docs/DISTRIBUTED.md) for M5 design & benchmark analysis, and [docs/STUDENTS.md](docs/STUDENTS.md) for a step-by-step student guide.
+> **Documentation:** See [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md) for the complete M1–M6 technical report, [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for architecture diagrams and interfaces, [docs/TRANSACTIONS.md](docs/TRANSACTIONS.md) for M4, [docs/DISTRIBUTED.md](docs/DISTRIBUTED.md) for M5, [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the unified benchmark suite, [docs/EVALUATION.md](docs/EVALUATION.md) for M6 evaluation, and [docs/STUDENTS.md](docs/STUDENTS.md) for a step-by-step student guide.
 
 ---
 
@@ -165,6 +165,13 @@ PYTHONPATH=src python3 -m unittest discover -s tests -v
 
 ## Benchmarks
 
+Run all 10 M1–M5 benchmarks through the unified reproducible runner (see [docs/BENCHMARKS.md](docs/BENCHMARKS.md)):
+```bash
+PYTHONPATH=src python3 benchmarks/run_suite.py --list
+PYTHONPATH=src python3 benchmarks/run_suite.py --quick --output-dir /tmp/smartdb_bench_smoke
+PYTHONPATH=src python3 benchmarks/run_suite.py --seed 42 --repeats 5
+```
+
 All M3 benchmarks follow the reproducible protocol: **1 warm-up pass + 5 measured repeats**, reporting `mean_ms`, `median_ms`, `p95_ms`, and `stdev_ms`. Machine/OS/Python metadata is recorded in [benchmarks/results/m3_environment.json](benchmarks/results/m3_environment.json), and labeled SVG charts are generated in [benchmarks/results/charts/](benchmarks/results/charts/).
 
 | Milestone | Script | Output CSV | Command |
@@ -180,8 +187,10 @@ All M3 benchmarks follow the reproducible protocol: **1 warm-up pass + 5 measure
 | **M5** | `benchmarks/benchmark_vector.py` | [benchmarks/results/m5_vector.csv](benchmarks/results/m5_vector.csv) | `PYTHONPATH=src:. python3 benchmarks/benchmark_vector.py` |
 | **M5** | `benchmarks/benchmark_distributed_vector.py` | [benchmarks/results/m5_distributed_vector.csv](benchmarks/results/m5_distributed_vector.csv) | `PYTHONPATH=src:. python3 benchmarks/benchmark_distributed_vector.py` |
 
-Run the M4 retail crash-recovery demo and M5 distributed demo:
+Run the **one-command final end-to-end demo (M1–M6)** or individual milestone demos:
 ```bash
+PYTHONPATH=src python3 workloads/final_demo.py
+PYTHONPATH=src python3 workloads/retail_workflow_demo.py
 PYTHONPATH=src python3 workloads/retail_order_txn.py
 PYTHONPATH=src python3 workloads/retail_distributed_demo.py
 ```
@@ -197,6 +206,8 @@ Regenerate all M3 SVG charts from the CSVs:
 PYTHONPATH=src python3 benchmarks/generate_m3_charts.py
 ```
 
+* [m1_storage_latency.svg](benchmarks/results/charts/m1_storage_latency.svg)
+* [m2_indexes_latency.svg](benchmarks/results/charts/m2_indexes_latency.svg)
 * [m3_vectorized_latency.svg](benchmarks/results/charts/m3_vectorized_latency.svg)
 * [m3_joins_latency.svg](benchmarks/results/charts/m3_joins_latency.svg)
 * [m3_optimizer_latency.svg](benchmarks/results/charts/m3_optimizer_latency.svg)

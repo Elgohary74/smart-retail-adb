@@ -130,6 +130,44 @@ class Transaction:
             txn=self,
         )
 
+    def execute_result(
+        self,
+        sql: str,
+        params: Sequence[Any] | Mapping[str, Any] | None = None,
+        *,
+        vectorized: bool = False,
+        batch_size: int = 256,
+        join_algorithm: str = "auto",
+    ):
+        """Execute a SELECT / JOIN query under this transaction and return a QueryResult."""
+        self._require_active()
+        return self.manager.db.execute_result(
+            sql,
+            params,
+            vectorized=vectorized,
+            batch_size=batch_size,
+            join_algorithm=join_algorithm,
+            txn=self,
+        )
+
+    def execute_optimized(
+        self,
+        sql: str,
+        params: Sequence[Any] | Mapping[str, Any] | None = None,
+        *,
+        batch_size: int = 256,
+        force_plan: str | None = None,
+    ):
+        """Run a cost-based optimized query under this transaction's snapshot."""
+        self._require_active()
+        return self.manager.db.execute_optimized(
+            sql,
+            params,
+            batch_size=batch_size,
+            force_plan=force_plan,
+            txn=self,
+        )
+
     # -- writes ------------------------------------------------------------
     def insert(self, table: str, record: dict[str, Any]) -> Locator:
         self._require_active()
@@ -269,8 +307,8 @@ class TransactionManager:
         txn.last_lsn = lsn
         return lsn
 
-    def checkpoint(self) -> None:
-        recovery.checkpoint(self)
+    def checkpoint(self) -> int:
+        return recovery.checkpoint(self)
 
     def acquire_lock(self, txn: Transaction, resource: ResourceKey, mode: LockMode) -> None:
         """Acquire a lock under strict 2PL. Auto-aborts ``txn`` if chosen as deadlock victim."""

@@ -37,11 +37,15 @@ class IndexManager:
         return kind, index
 
     def add(self, table: str, field: str, value: Any, locator: tuple[int, int]) -> None:
+        if value is None:
+            return
         item = self.indexes.get((table, field))
         if item is not None:
             item[1].insert(value, locator)
 
     def remove(self, table: str, field: str, value: Any, locator: tuple[int, int]) -> None:
+        if value is None:
+            return
         item = self.indexes.get((table, field))
         if item is not None:
             item[1].remove(value, locator)

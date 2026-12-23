@@ -55,8 +55,9 @@ def _help() -> str:
   :stats
   :help
   :quit
-Supported SQL is deliberately limited to table creation, row insertion,
-SELECT * with an optional equality predicate, and index creation.
+Supported SQL includes CREATE TABLE (optional column types, NOT NULL, and LAYOUT),
+INSERT INTO ... VALUES (...), CREATE INDEX, SELECT (projections, WHERE, INNER JOIN),
+and EXPLAIN.
 """
 
 

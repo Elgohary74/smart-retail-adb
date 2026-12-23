@@ -140,6 +140,11 @@ class Table:
         except (KeyError, IndexError):
             return None
 
+    def _mvcc_snapshot(self, txn: Any = None) -> tuple[bool, Any]:
+        use_mvcc = len(self._db.txn.versions) > 0
+        snap = self._db.txn.snapshot_for(txn) if use_mvcc else None
+        return use_mvcc, snap
+
     # ------------------------------------------------------------------
     # Write operations (routed through SmartRetailDB)
     # ------------------------------------------------------------------
@@ -188,31 +193,60 @@ class Table:
     # Read / query operations
     # ------------------------------------------------------------------
 
-    def get(self, locator: Locator) -> Record:
+    def get(self, locator: Locator, *, txn: Any = None) -> Record:
         loc = self._validate_locator(locator)
+        use_mvcc, snap = self._mvcc_snapshot(txn)
+        if use_mvcc and not self._db.txn.is_visible(self._name, loc, snap):
+            raise RecordNotFoundError(f"Record {loc} not found in table {self._name!r}")
         raw = self._safe_get_raw(loc)
         if raw is None:
             raise RecordNotFoundError(f"Record {loc} not found in table {self._name!r}")
         return Record(table=self._name, values=raw, locator=loc)
 
-    def iter_records(self, columns: Sequence[str] | None = None) -> Iterator[Record]:
+    def iter_records(
+        self, columns: Sequence[str] | None = None, *, txn: Any = None
+    ) -> Iterator[Record]:
         cols = self._validate_columns(columns)
+        use_mvcc, snap = self._mvcc_snapshot(txn)
         for locator, row in self._storage.iter_records(columns=cols):
+            if use_mvcc and not self._db.txn.is_visible(self._name, locator, snap):
+                continue
             yield Record(table=self._name, values=row, locator=locator)
 
     def iter_batches(
         self,
         columns: Sequence[str] | None = None,
         batch_size: int = 256,
+        *,
+        txn: Any = None,
     ) -> Iterator[dict[str, list[Any]]]:
         cols = self._validate_columns(columns)
         if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
             raise ValidationError("batch_size must be a positive integer")
-        return self._storage.iter_batches(columns=cols, batch_size=batch_size)
+        use_mvcc, _ = self._mvcc_snapshot(txn)
+        if not use_mvcc:
+            yield from self._storage.iter_batches(columns=cols, batch_size=batch_size)
+            return
+        batch: dict[str, list[Any]] = {col: [] for col in cols}
+        count = 0
+        for rec in self.iter_records(columns=cols, txn=txn):
+            for col in cols:
+                batch[col].append(rec.values[col])
+            count += 1
+            if count >= batch_size:
+                yield batch
+                batch = {col: [] for col in cols}
+                count = 0
+        if count:
+            yield batch
 
-    def all(self, columns: Sequence[str] | None = None) -> QueryResult:
+    def all(self, columns: Sequence[str] | None = None, *, txn: Any = None) -> QueryResult:
         cols = self._validate_columns(columns)
-        rows = self._storage.scan(columns=cols)
+        use_mvcc, _ = self._mvcc_snapshot(txn)
+        if use_mvcc:
+            rows = [rec.values for rec in self.iter_records(columns=cols, txn=txn)]
+        else:
+            rows = self._storage.scan(columns=cols)
         return QueryResult(
             columns=cols,
             rows=rows,
@@ -231,6 +265,7 @@ class Table:
     ) -> tuple[list[tuple[Locator, dict[str, Any]]], str]:
         kind = self._db.index_manager.kind(self._name, index_field) or "INDEX"
         locators = self._db.index_manager.search(self._name, index_field, filters[index_field]) or []
+        use_mvcc, snap = self._mvcc_snapshot(None)
         matches: list[tuple[Locator, dict[str, Any]]] = []
         seen: set[Locator] = set()
         for loc in locators:
@@ -238,6 +273,8 @@ class Table:
             if loc_key in seen:
                 continue
             seen.add(loc_key)
+            if use_mvcc and not self._db.txn.is_visible(self._name, loc_key, snap):
+                continue
             row = self._safe_get_raw(loc_key)
             if row is not None and _matches_filters(row, filters):
                 matches.append((loc_key, row))
@@ -254,10 +291,12 @@ class Table:
             matches, _ = self._lookup_by_index(index_field, filters)
             return [Record(table=self._name, values=row, locator=loc) for loc, row in matches]
 
+        use_mvcc, snap = self._mvcc_snapshot(None)
         return [
             Record(table=self._name, values=row, locator=loc)
             for loc, row in self._storage.iter_records()
-            if _matches_filters(row, filters)
+            if (not use_mvcc or self._db.txn.is_visible(self._name, loc, snap))
+            and _matches_filters(row, filters)
         ]
 
     def find(self, columns: Sequence[str] | None = None, **filters: Any) -> QueryResult:
@@ -277,10 +316,12 @@ class Table:
         for field in filters:
             if field not in read_cols:
                 read_cols.append(field)
+        use_mvcc, snap = self._mvcc_snapshot(None)
         rows = [
             _project_row(row, cols)
-            for _, row in self._storage.iter_records(columns=read_cols)
-            if _matches_filters(row, filters)
+            for loc, row in self._storage.iter_records(columns=read_cols)
+            if (not use_mvcc or self._db.txn.is_visible(self._name, loc, snap))
+            and _matches_filters(row, filters)
         ]
         filter_desc = " AND ".join(f"{k} = {v!r}" for k, v in filters.items())
         return QueryResult(
@@ -300,6 +341,8 @@ class Table:
         low: Any = None,
         high: Any = None,
         columns: Sequence[str] | None = None,
+        *,
+        txn: Any = None,
     ) -> QueryResult:
         self._validate_field(field)
         cols = self._validate_columns(columns)
@@ -319,6 +362,7 @@ class Table:
                 )
                 return QueryResult(columns=cols, rows=[], table=self._name, plan=plan)
 
+        use_mvcc, snap = self._mvcc_snapshot(txn)
         if self._db.index_manager.has_index(self._name, field):
             kind = self._db.index_manager.kind(self._name, field) or "INDEX"
             entries = self._db.index_manager.range_search(self._name, field, low=low, high=high) or []
@@ -329,6 +373,8 @@ class Table:
                 if loc_key in seen:
                     continue
                 seen.add(loc_key)
+                if use_mvcc and not self._db.txn.is_visible(self._name, loc_key, snap):
+                    continue
                 row = self._safe_get_raw(loc_key)
                 if row is not None and _in_range(row.get(field), low, high):
                     rows.append(_project_row(row, cols))
@@ -342,8 +388,9 @@ class Table:
         read_cols = list(cols) if field in cols else list(cols) + [field]
         rows = [
             _project_row(row, cols)
-            for _, row in self._storage.iter_records(columns=read_cols)
-            if _in_range(row.get(field), low, high)
+            for loc, row in self._storage.iter_records(columns=read_cols)
+            if (not use_mvcc or self._db.txn.is_visible(self._name, loc, snap))
+            and _in_range(row.get(field), low, high)
         ]
         return QueryResult(
             columns=cols,

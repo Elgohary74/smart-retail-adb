@@ -397,10 +397,25 @@ def execute_join(
             for loc, row in right_table.iter_records(columns=plan.right_read_cols)
             if db.txn.is_visible(plan.right_name, loc, snapshot)
         ]
-        if plan.algorithm == "nested_loop":
+        actual_algo = "nested_loop" if plan.algorithm == "nested_loop" else "hash"
+        if actual_algo == "nested_loop":
             pairs = nested_loop_join(left_rows, right_rows, plan.left_key, plan.right_key)
         else:
             pairs = hash_join(left_rows, right_rows, plan.left_key, plan.right_key)
+        actual_plan = JoinPlan(
+            left_name=plan.left_name,
+            right_name=plan.right_name,
+            left_key=plan.left_key,
+            right_key=plan.right_key,
+            algorithm=actual_algo,
+            right_index_kind=None,
+            output_specs=plan.output_specs,
+            left_read_cols=plan.left_read_cols,
+            right_read_cols=plan.right_read_cols,
+            qualified_where=plan.qualified_where,
+            has_explicit_projection=plan.has_explicit_projection,
+        )
+        plan_str = format_join_plan(actual_plan, vectorized=False, batch_size=batch_size)
     elif plan.algorithm == "index_nested_loop":
         pairs = index_nested_loop_join(
             left_table=left_table,
@@ -412,6 +427,7 @@ def execute_join(
             left_cols=plan.left_read_cols,
             right_cols=plan.right_read_cols,
         )
+        plan_str = format_join_plan(plan, vectorized=vectorized, batch_size=batch_size)
     elif plan.algorithm == "hash" and vectorized:
         pairs = vectorized_hash_join(
             left_table=left_table,
@@ -422,6 +438,7 @@ def execute_join(
             right_cols=plan.right_read_cols,
             batch_size=batch_size,
         )
+        plan_str = format_join_plan(plan, vectorized=vectorized, batch_size=batch_size)
     else:
         left_rows = [row for _, row in left_table.iter_records(columns=plan.left_read_cols)]
         right_rows = [row for _, row in right_table.iter_records(columns=plan.right_read_cols)]
@@ -429,6 +446,7 @@ def execute_join(
             pairs = nested_loop_join(left_rows, right_rows, plan.left_key, plan.right_key)
         else:
             pairs = hash_join(left_rows, right_rows, plan.left_key, plan.right_key)
+        plan_str = format_join_plan(plan, vectorized=vectorized, batch_size=batch_size)
 
     left_prefix = f"{plan.left_name}."
     right_prefix = f"{plan.right_name}."
@@ -443,4 +461,4 @@ def execute_join(
         if evaluate_where(plan.qualified_where, merged):
             rows.append({out_name: merged[f"{tbl}.{col}"] for out_name, tbl, col in plan.output_specs})
 
-    return output_cols, rows, format_join_plan(plan, vectorized=vectorized, batch_size=batch_size)
+    return output_cols, rows, plan_str

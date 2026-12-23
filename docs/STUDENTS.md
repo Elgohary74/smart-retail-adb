@@ -10,13 +10,15 @@ For diagrams and the exact file-by-file architecture reference, also see [ARCHIT
 
 Smart Retail DB is a **zero-dependency database built from scratch in Python**. It does not use SQLite, PostgreSQL, or any external database.
 
-It is organized in **5 clean layers** from bottom (disk) to top (your Python code / CLI):
+It is organized in **7 clean layers** from bottom (disk) to top (distributed nodes, CLI, and Python API):
 
 1. **Disk Backends** (`page_file.py`, `object_store.py`, `encryption.py`) — store fixed 4,096-byte pages on disk.
-2. **Buffer Pool** (`buffer_pool.py`) — keeps recently used pages in RAM so we don't hit disk every time.
-3. **Schemas, Layouts & Tables** (`schema.py`, `layouts.py`, `table.py`) — validate rows and pack them into pages (either row-by-row or column-by-column).
-4. **Indexes** (`indexes/bplus_tree.py`, `indexes/lsm_tree.py`, `indexes/manager.py`) — speed up lookups and range queries without scanning every page.
-5. **Engine, Interfaces & ORM** (`engine.py`, `query.py`, `interfaces.py`, `orm.py`, `cli.py`) — coordinate everything and give users a clean SQL-like or Python ORM API.
+2. **Buffer Pool** (`buffer_pool.py`) — keeps recently used pages in RAM and enforces the Write-Ahead Log rule before dirty writes.
+3. **Schemas, Layouts & Tables** (`schema.py`, `layouts.py`, `table.py`) — validate rows and pack them into pages (row-by-row or column-by-column).
+4. **Indexes** (`indexes/bplus_tree.py`, `indexes/lsm_tree.py`, `indexes/manager.py`) — speed up equality and range lookups without full scans.
+5. **Engine, Query, Optimizer, Interfaces & ORM** (`engine.py`, `query.py`, `vectorized.py`, `joins.py`, `optimizer.py`, `explain.py`, `interfaces.py`, `orm.py`, `cli.py`) — parse, optimize, execute, and explain SQL-like queries plus a Python ORM API.
+6. **Transactions & Recovery** (`txn/`) — ACID transactions, MVCC snapshots, Strict 2PL locking with deadlock detection, CRC32 WAL, and ARIES recovery.
+7. **Vector Search & Distributed Layer** (`vector.py`, `distributed/`) — exact top-k similarity search, sharding, Raft replication, 2PC distributed transactions, and RPC transports.
 
 ---
 
@@ -84,7 +86,7 @@ Every table stores its data using one of two layouts:
    - **Delete:** Appends `row_id` to a `_tombstones` stream so deleted rows are skipped during scans.
    - **Update:** Modifies only the column pages whose values changed (or inserts a new row and tombstones the old one if a value overflows).
 
-Both layouts also support `iter_batches(columns=..., batch_size=...)`, which yields columnar dictionaries (`{"col_a": [...], "col_b": [...]}`) ready for vectorized execution in the next Milestone 3 issue.
+Both layouts also support `iter_batches(columns=..., batch_size=...)`, which yields columnar dictionaries (`{"col_a": [...], "col_b": [...]}`) used by vectorized execution (`src/smartdb/vectorized.py`).
 
 ### `StorageTable` (`src/smartdb/storage/table.py`)
 `StorageTable` is the clean table facade that wraps:
@@ -384,6 +386,7 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 | `tests/test_storage.py` | Page files, object store, transform hooks, shared buffer pool & pinning, schemas, row/column CRUD & projection savings |
 | `tests/test_tpch.py` | Deterministic TPC-H subset generation & reference verification across all 5 queries, all valid plans, and both layouts |
 | `tests/test_indexes.py` | B+ Tree splits/duplicates/range/remove, LSM flush/reload/tombstones/compaction/reset, auto-selection heuristic |
+| `tests/test_benchmark_indexes.py` | Benchmark script sanity checks for M2 index comparisons |
 | `tests/test_joins.py` | `nested_loop`, `hash`, `index_nested_loop`, and `auto` `INNER JOIN` equivalence, duplicates, empty inputs, `NULL` exclusion, error cases |
 | `tests/test_optimizer.py` | Stats collection, selectivity estimation, distribution-driven plan selection, `force_plan`, `ExecutionReport`, error cases |
 | `tests/test_engine.py` | `SmartRetailDB` persistence, index maintenance on update/delete, index rebuild on open, SQL safety, CLI parsing |
@@ -392,6 +395,20 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 | `tests/test_query.py` | `SELECT` projection, comparisons, `IS [NOT] NULL`, `AND`/`OR`/`NOT` precedence, 3-valued `NULL` logic, parameterized queries, index lookups/range scans, invalid query rejection |
 | `tests/test_vectorized.py` | `RecordBatch` operations/validation, 3-valued vectorized filtering, equivalence with row-by-row across empty/large datasets and batch sizes, `explain`/`execute_result`, error handling |
 | `tests/test_workload.py` | 5-table retail workload generator consistency and incremental appends |
+| `tests/test_txn_lifecycle.py` | Transaction `begin`/`commit`/`rollback`, write sets, and state transitions (M4) |
+| `tests/test_mvcc.py` | MVCC snapshots, `READ COMMITTED`/`REPEATABLE READ`, conflicts, and `vacuum()` (M4) |
+| `tests/test_wal_recovery.py` | CRC32 WAL, checkpoints, crash injection, and 3-phase ARIES recovery (M4) |
+| `tests/test_locks_deadlocks.py` | Strict 2PL `S`/`X` locks, upgrades, timeouts, and wait-for-graph deadlock detection (M4) |
+| `tests/test_isolation_integration.py` | Transactional `SELECT`/`JOIN`, `SERIALIZABLE` write skew prevention, and M4 crash demo (M4) |
+| `tests/test_distributed_arch.py` | `DatabaseNode` lifecycle, `InMemoryTransport` partitions, localhost HTTP RPC, and M5 demo (M5) |
+| `tests/test_sharding.py` | Deterministic SHA-256 shard routing, CRUD across shards, and error handling (M5) |
+| `tests/test_raft.py` | Raft leader election, quorum replication, failover, and restart catch-up (M5) |
+| `tests/test_distributed_txn.py` | 2PC multi-shard commit/abort, crash recovery, and participant restart (M5) |
+| `tests/test_vector_search.py` | Local exact top-k `VectorStore` persistence, validation, and reference baseline (M5) |
+| `tests/test_distributed_vector.py` | Distributed exact top-k merging, deduplication, and strict/partial shard failure (M5) |
+| `tests/test_integration.py` | End-to-end M1–M6 integration: protocols, exports, MVCC everywhere, WAL + B+Tree rebuild, Raft-replicated shards + SQL/indexes, 2PC updates/deletes, and multi-table distributed vector search (M6 #20) |
+| `tests/test_retail_workflows.py` | `RetailStore` CRUD, transactional multi-item orders, rollbacks, multi-table JOINs on row/column layouts, persistence, and CLI demo (M6 #21) |
+| `tests/test_benchmark_suite.py` | Unified `benchmarks/run_suite.py` registry, unknown-suite validation, `--quick` execution, manifest, and CSV correctness checks (M6 #22) |
 
 ---
 
@@ -456,5 +473,48 @@ PYTHONPATH=src python3 -m unittest tests/test_distributed_arch.py tests/test_sha
 PYTHONPATH=src:. python3 benchmarks/benchmark_distributed.py
 PYTHONPATH=src:. python3 benchmarks/benchmark_vector.py
 PYTHONPATH=src:. python3 benchmarks/benchmark_distributed_vector.py
+```
+
+---
+
+## 12. How Everything Fits Together (M6 Issue #20)
+
+Milestone 6 Issue #20 connects all seven layers into one consistent database:
+
+- **One visibility rule (MVCC) everywhere:** Once transactions are used (`len(db.txn.versions) > 0`), reads through SQL (`execute`/`execute_result`), the optimizer (`execute_optimized`/`collect_table_stats`), the ORM (`db.table(...)`), `VectorStore`, and `DatabaseNode` all hide uncommitted writes and old deleted versions.
+- **Clean crash recovery for indexes:** `BPlusTree` now has `reset()`, so ARIES recovery clears old in-memory entries before rebuilding the tree (no duplicates or rolled-back keys). Nullable indexed columns skip `None` values cleanly.
+- **Replicated shards (Sharding + Raft):** Think of **sharding** as splitting data across different boxes, and **Raft** as keeping backup copies of each box. Passing `raft_groups={"s0": group0, "s1": group1}` to `ShardedCluster` sends writes through each shard's Raft leader and reads from the current leader — so if a shard's leader crashes, a new leader takes over and that shard stays online. Plain single-node shards still work the same way.
+- **SQL, indexes, and vector stores across the system:**
+  - `db.vector_store("Emb", dim)` opens a local `VectorStore` directly from `SmartRetailDB`.
+  - `DatabaseNode` and `ShardedCluster` support `create_index` and `execute` SQL queries in addition to CRUD.
+  - Multiple `DistributedVectorStore` tables can share one cluster safely (each RPC passes its `table` and `dim`).
+- **One set of contracts:** `src/smartdb/interfaces.py` defines runtime-checkable protocols for all major layers, and `import smartdb` re-exports key M4 and M5 classes alongside M1–M3.
+- **End-to-end check:** Run `PYTHONPATH=src python3 -m unittest tests/test_integration.py -v` to watch every layer work together.
+
+### End-to-End Smart Retail Workflows (M6 Issue #21)
+
+`src/smartdb/retail.py` wraps the 5 retail tables (`Products`, `Customers`, `Orders`, `OrderItems`, `Inventory`) in a simple `RetailStore` class:
+- `create_product` / `update_product` keep `Products.stock` and `Inventory.quantity_on_hand` in sync inside a transaction.
+- `place_order` handles multi-item orders atomically — if the second item runs out of stock or an error happens mid-order, the whole transaction rolls back with no partial changes.
+- `customer_orders`, `order_details`, and `product_inventory` run real multi-table SQL `INNER JOIN` queries.
+
+Run the CLI walkthrough with:
+```bash
+PYTHONPATH=src python3 workloads/retail_workflow_demo.py
+```
+
+### Reproducible Benchmark Suite (M6 Issue #22)
+
+Instead of running 10 benchmark scripts one by one, use `benchmarks/run_suite.py`:
+```bash
+PYTHONPATH=src python3 benchmarks/run_suite.py --list
+PYTHONPATH=src python3 benchmarks/run_suite.py --quick --output-dir /tmp/smartdb_bench_smoke
+```
+It saves raw CSVs, charts, and a `m6_suite_manifest.json` recording your machine specs, git commit, seed, repeats, and exact commands. See [BENCHMARKS.md](BENCHMARKS.md) for how to run them, [EVALUATION.md](EVALUATION.md) for measured results and fault-tolerance analysis (M6 #23), and [FINAL_REPORT.md](FINAL_REPORT.md) for the complete technical report (M6 #24).
+
+### One-Command Final Demo (M6 Issue #24)
+
+```bash
+PYTHONPATH=src python3 workloads/final_demo.py
 ```
 

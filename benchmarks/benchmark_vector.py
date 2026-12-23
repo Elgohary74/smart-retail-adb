@@ -1,13 +1,17 @@
 """Reproducible benchmark for exact top-k vector search (Issue #17)."""
 from __future__ import annotations
 
+import argparse
 import csv
 import html
 import math
 import random
+import sys
 import tempfile
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from benchmarks.metrics import summarize_timings_ms, write_environment_json
 from smartdb import SmartRetailDB, VectorStore, full_scan_reference
@@ -17,12 +21,27 @@ DIM = 16
 REPEATS = 5
 
 
-def _write_svg_chart(rows: list[dict[str, object]], out_path: Path) -> None:
+def _parse_ints(raw: str) -> list[int]:
+    values = [int(part.strip()) for part in raw.split(",") if part.strip()]
+    if not values or any(v <= 0 for v in values):
+        raise argparse.ArgumentTypeError("must be comma-separated positive integers")
+    return values
+
+
+def _write_svg_chart(
+    rows: list[dict[str, object]],
+    out_path: Path,
+    *,
+    dim: int = DIM,
+    repeats: int = REPEATS,
+) -> None:
     colors = {"cosine": "#2563eb", "euclidean": "#16a34a"}
-    selected = [r for r in rows if r["k"] == 10]
+    ks = sorted({int(r["k"]) for r in rows})
+    chart_k = 10 if 10 in ks else (ks[-1] if ks else 1)
+    selected = [r for r in rows if int(r["k"]) == chart_k]
     items = [
         (
-            f"N={r['dataset_size']} / {r['metric']} (k=10)",
+            f"N={r['dataset_size']} / {r['metric']} (k={chart_k})",
             float(r["median_ms"]),
             colors.get(str(r["metric"]), "#64748b"),
             "OK" if r["correctness_ok"] else "FAIL",
@@ -38,8 +57,8 @@ def _write_svg_chart(rows: list[dict[str, object]], out_path: Path) -> None:
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
         '<style>text{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;fill:#0f172a}</style>',
         f'<rect width="{width}" height="{height}" fill="#ffffff"/>',
-        '<text x="24" y="34" font-size="18" font-weight="700">M5 Exact Top-k Vector Search Latency (dim=16, k=10)</text>',
-        '<text x="24" y="54" font-size="12" fill="#475569">Median wall-clock latency (ms) over 5 measured repeats after 1 warm-up (lower is faster)</text>',
+        f'<text x="24" y="34" font-size="18" font-weight="700">M5 Exact Top-k Vector Search Latency (dim={dim}, k={chart_k})</text>',
+        f'<text x="24" y="54" font-size="12" fill="#475569">Median wall-clock latency (ms) over {repeats} measured repeats after 1 warm-up (lower is faster)</text>',
     ]
     for frac in (0.0, 0.25, 0.5, 0.75, 1.0):
         x = chart_x + frac * chart_w
@@ -60,24 +79,34 @@ def _write_svg_chart(rows: list[dict[str, object]], out_path: Path) -> None:
 
 
 def main() -> None:
-    out_csv = Path("benchmarks/results/m5_vector.csv")
-    out_chart = Path("benchmarks/results/charts/m5_vector_latency.svg")
-    out_csv.parent.mkdir(parents=True, exist_ok=True)
-    write_environment_json("benchmarks/results/m5_environment.json")
+    parser = argparse.ArgumentParser(description="Benchmark exact top-k vector search.")
+    parser.add_argument("--repeats", type=int, default=REPEATS)
+    parser.add_argument("--seed", type=int, default=SEED)
+    parser.add_argument("--dim", type=int, default=DIM)
+    parser.add_argument("--sizes", type=_parse_ints, default=[200, 1000, 3000])
+    parser.add_argument("--ks", type=_parse_ints, default=[1, 5, 10, 50])
+    parser.add_argument("--output", type=Path, default=Path("benchmarks/results/m5_vector.csv"))
+    parser.add_argument("--chart", type=Path, default=Path("benchmarks/results/charts/m5_vector_latency.svg"))
+    args = parser.parse_args()
 
-    rng = random.Random(SEED)
-    query = [rng.uniform(-1.0, 1.0) for _ in range(DIM)]
+    out_csv = args.output
+    out_chart = args.chart
+    out_csv.parent.mkdir(parents=True, exist_ok=True)
+    write_environment_json(out_csv.parent / "m5_environment.json")
+
+    rng = random.Random(args.seed)
+    query = [rng.uniform(-1.0, 1.0) for _ in range(args.dim)]
     rows: list[dict[str, object]] = []
 
     with tempfile.TemporaryDirectory() as tmp:
-        for size in (200, 1000, 3000):
-            records = [(f"v-{i:04d}", [rng.uniform(-1.0, 1.0) for _ in range(DIM)]) for i in range(size)]
+        for size in args.sizes:
+            records = [(f"v-{i:04d}", [rng.uniform(-1.0, 1.0) for _ in range(args.dim)]) for i in range(size)]
             with SmartRetailDB(Path(tmp) / f"vec_{size}") as db:
-                store = VectorStore(db, "Vecs", dim=DIM)
+                store = VectorStore(db, "Vecs", dim=args.dim)
                 for rid, vec in records:
                     store.add(rid, vec)
                 for metric in ("cosine", "euclidean"):
-                    for k in (1, 5, 10, 50):
+                    for k in args.ks:
                         expected = full_scan_reference(records, query, k=k, metric=metric)
                         warm = store.search(query, k=k, metric=metric)
                         ok = (
@@ -86,14 +115,14 @@ def main() -> None:
                         )
                         assert ok, f"Mismatch for size={size}, metric={metric}, k={k}"
                         samples = []
-                        for _ in range(REPEATS):
+                        for _ in range(args.repeats):
                             t0 = time.perf_counter()
                             store.search(query, k=k, metric=metric)
                             samples.append(time.perf_counter() - t0)
                         stats = summarize_timings_ms(samples)
                         rows.append({
                             "dataset_size": size,
-                            "dim": DIM,
+                            "dim": args.dim,
                             "metric": metric,
                             "k": k,
                             **stats,
@@ -107,7 +136,7 @@ def main() -> None:
         )
         writer.writeheader()
         writer.writerows(rows)
-    _write_svg_chart(rows, out_chart)
+    _write_svg_chart(rows, out_chart, dim=args.dim, repeats=args.repeats)
     print(f"Wrote {len(rows)} rows to {out_csv} and chart to {out_chart}")
 
 

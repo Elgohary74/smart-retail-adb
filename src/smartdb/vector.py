@@ -124,9 +124,17 @@ class VectorStore:
                 layout="row",
             )
 
-    def _find_locator(self, record_id: str) -> tuple[int, int] | None:
+    def _iter_visible(self, txn: Any = None):
         table = self.db._get_table(self.table_name)
+        use_mvcc = len(self.db.txn.versions) > 0
+        snap = self.db.txn.snapshot_for(txn) if use_mvcc else None
         for loc, rec in table.iter_records():
+            if use_mvcc and not self.db.txn.is_visible(self.table_name, loc, snap):  # type: ignore[arg-type]
+                continue
+            yield loc, rec
+
+    def _find_locator(self, record_id: str, txn: Any = None) -> tuple[int, int] | None:
+        for loc, rec in self._iter_visible(txn):
             if rec["id"] == record_id:
                 return loc
         return None
@@ -138,32 +146,48 @@ class VectorStore:
             raise ValidationError("record_id must be non-empty")
         vec = validate_vector(vector, self.dim)
         row = {"id": rid, "vector": vec, "metadata": metadata}
+        if len(self.db.txn.versions) > 0:
+            with self.db.begin() as tx:
+                loc = self._find_locator(rid, txn=tx)
+                if loc is not None:
+                    tx.update(self.table_name, loc, row)
+                else:
+                    tx.insert(self.table_name, row)
+            return
         loc = self._find_locator(rid)
         if loc is not None:
             self.db.update(self.table_name, loc, row)
         else:
             self.db.insert(self.table_name, row)
 
-    def get(self, record_id: str) -> dict[str, Any] | None:
+    def get(self, record_id: str, *, txn: Any = None) -> dict[str, Any] | None:
         rid = str(record_id)
-        table = self.db._get_table(self.table_name)
-        for _, rec in table.iter_records():
+        for _, rec in self._iter_visible(txn):
             if rec["id"] == rid:
                 return dict(rec)
         return None
 
     def delete(self, record_id: str) -> bool:
-        loc = self._find_locator(str(record_id))
+        rid = str(record_id)
+        if len(self.db.txn.versions) > 0:
+            with self.db.begin() as tx:
+                loc = self._find_locator(rid, txn=tx)
+                if loc is None:
+                    return False
+                tx.delete(self.table_name, loc)
+            return True
+        loc = self._find_locator(rid)
         if loc is None:
             return False
         self.db.delete(self.table_name, loc)
         return True
 
-    def count(self) -> int:
-        table = self.db._get_table(self.table_name)
-        return sum(1 for _ in table.iter_records())
+    def count(self, *, txn: Any = None) -> int:
+        return sum(1 for _ in self._iter_visible(txn))
 
-    def search(self, query: Sequence[float], k: int, metric: str = "cosine") -> list[VectorSearchResult]:
+    def search(
+        self, query: Sequence[float], k: int, metric: str = "cosine", *, txn: Any = None
+    ) -> list[VectorSearchResult]:
         """Exact top-k similarity search scanning vectors stored in SmartRetailDB."""
         norm_metric = validate_metric(metric)
         if k < 0:
@@ -171,9 +195,8 @@ class VectorStore:
         q = validate_vector(query, self.dim)
         if k == 0:
             return []
-        table = self.db._get_table(self.table_name)
         results: list[VectorSearchResult] = []
-        for _, rec in table.iter_records():
+        for _, rec in self._iter_visible(txn):
             vec = validate_vector(rec["vector"], self.dim)
             results.append(
                 VectorSearchResult(

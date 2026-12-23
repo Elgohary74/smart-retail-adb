@@ -1,6 +1,6 @@
 # Smart Retail DB — Architecture
 
-> **Status:** Milestones 1, 2, and 3 implemented (Storage Engine Foundation, Advanced Indexing, Query Engine Interfaces, ORM API, SQL-like `SELECT` & Filtering, Vectorized Execution, `INNER JOIN` Algorithms, Cost-Based Optimizer, `EXPLAIN` Visualization, and TPC-H Subset Benchmarks).
+> **Status:** Milestones 1–6 implemented (all required issues #2–#24 complete; optional bonus #25 ANN search deferred pending instructor approval).
 >
 > **Note:** `docs/architecture.md` (lowercase) is a legacy file and is intentionally ignored. This file (`docs/ARCHITECTURE.md`) is the authoritative architecture reference for the repository.
 
@@ -10,90 +10,94 @@
 
 Smart Retail DB is an educational, zero-dependency Python DBMS built from scratch around a retail domain (`Products`, `Customers`, `Orders`, `OrderItems`, `Inventory`). It does **not** wrap SQLite, PostgreSQL, MySQL, or any external database engine.
 
-At its current stage (M1 + M2 + M3 Issue #2), the system is layered into five parts:
+At its current stage (M1–M5 + M6 Issue #20), the system is layered into seven parts:
 
-1. **Entry points & tooling:** Interactive CLI (`smartdb`), Python API (`import smartdb`), benchmark scripts, and a deterministic 5-table synthetic retail data generator.
-2. **Interfaces & ORM layer (`interfaces.py`, `orm.py`):** Defines stable `@runtime_checkable` `Protocol` contracts (`SchemaProtocol`, `TableStorageProtocol`, `IndexProtocol`, `IndexAccessProtocol`, `QueryEngineProtocol`), structured data models (`Record`, `QueryResult`), backward-compatible error classes, and the lightweight `Table` ORM handle.
-3. **Engine & query layer (`engine.py`, `query.py`):** `SmartRetailDB` owns a **shared `BufferPool`**, catalogs (`catalog.json`, `indexes.json`), `StorageTable` instances, and `IndexManager`. It supports CRUD (`insert`, `update`, `delete`), index maintenance, `execute()`, `execute_result()`, `explain()`, and `table()`/`list_tables()`/`get_schema()`. `query.py` provides a recursive-descent parser, AST, parameter binder (`?` / `:name`), and 3-valued `NULL` evaluator for SQL-like `SELECT` queries.
-4. **Indexing layer (`indexes/`):** `IndexManager` manages secondary indexes backed by either an in-memory **B+ Tree** (`BPlusTree`) or a disk-persisted **LSM Tree** (`LSMTree` with durable tombstones and compaction), and exposes `has_index()`, `indexed_fields()`, `search()`, and `range_search()` for query execution.
-5. **Storage layer (`storage/`):** `TableSchema` validates typed/nullable records. `StorageTable` coordinates either `RowLayout` (slotted JSON pages) or `ColumnLayout` (one page stream per column plus a `_tombstones` stream) over a shared multi-stream `BufferPool` (`FIFO`/`LRU` with pinning and dirty write-back), optionally wrapped in `TransformingBackend`, and persisted via `PageBackend` (`PageFile` or `LocalObjectStore`).
+1. **Entry points & tooling:** Interactive CLI (`smartdb`), Python API (`import smartdb`), benchmark scripts, and synthetic retail/TPC-H/transaction/distributed workloads.
+2. **Interfaces & ORM layer (`interfaces.py`, `orm.py`):** Defines stable `@runtime_checkable` `Protocol` contracts (`SchemaProtocol`, `TableStorageProtocol`, `IndexProtocol`, `IndexAccessProtocol`, `QueryEngineProtocol`, `TransactionProtocol`, `VectorStoreProtocol`, `ClusterProtocol`, `Transport`), structured data models (`Record`, `QueryResult`), backward-compatible error classes, and the MVCC-aware `Table` ORM handle.
+3. **Engine & query layer (`engine.py`, `query.py`, `vectorized.py`, `joins.py`, `optimizer.py`, `explain.py`):** `SmartRetailDB` owns a **shared `BufferPool`**, catalogs (`catalog.json`, `indexes.json`), `StorageTable` instances, `IndexManager`, and `TransactionManager`. It supports CRUD, index maintenance, `execute()`, `execute_result()`, `execute_optimized()`, `explain()`, `vector_store()`, and `table()`/`list_tables()`/`get_schema()`.
+4. **Transaction & recovery layer (`txn/`):** `TransactionManager` provides `BEGIN`/`COMMIT`/`ROLLBACK`, MVCC row versioning (`xmin`/`xmax`, snapshots, `vacuum()`), `READ COMMITTED`/`REPEATABLE READ`/`SERIALIZABLE`, Strict 2PL `LockManager` with wait-for-graph deadlock detection, CRC32 `WriteAheadLog`, checkpoints, and 3-phase ARIES crash recovery.
+5. **Indexing layer (`indexes/`):** `IndexManager` manages secondary indexes backed by an in-memory **B+ Tree** (`BPlusTree`, supporting `reset()` for clean recovery rebuilds) or a disk-persisted **LSM Tree** (`LSMTree` with durable tombstones and compaction), skipping `NULL` keys safely.
+6. **Storage layer (`storage/`):** `TableSchema` validates typed/nullable records. `StorageTable` coordinates `RowLayout` or `ColumnLayout` over a shared multi-stream `BufferPool` (`FIFO`/`LRU` with pinning, dirty write-back, and WAL `before_write` hook), optionally wrapped in `TransformingBackend`, persisted via `PageFile` or `LocalObjectStore`.
+7. **Vector & distributed layer (`vector.py`, `distributed/`):** Fixed-dimensional exact top-k `VectorStore`, `DatabaseNode` RPC server (`ping`, `status`, `create_table`, `create_index`, `insert`, `scan`, `execute`, `update`, `delete`), `InMemoryTransport`/`HttpTransport`, SHA-256 `ShardRouter`/`ShardedCluster` (supporting optional per-shard `RaftCluster` replication), `TwoPhaseCommitCoordinator`/`TwoPhaseParticipant`, and multi-table `DistributedVectorStore`.
 
 ```mermaid
 flowchart TB
-    subgraph Entry["Entry Points & Tooling"]
+    subgraph Entry["1. Entry Points & Tooling"]
         CLI["cli.py (smartdb CLI)"]
         API["Python API (import smartdb)"]
-        WL["workloads/generate_retail_data.py"]
-        BM1["benchmarks/benchmark_storage.py"]
-        BM2["benchmarks/benchmark_indexes.py"]
+        WL["workloads/ (retail, TPC-H, txn, distributed)"]
+        BM["benchmarks/ (M1–M5)"]
     end
 
-    subgraph InterfaceLayer["Interfaces & ORM Layer"]
-        IF["interfaces.py (Protocols, Record, QueryResult, Errors)"]
-        ORM["orm.py (Table ORM API)"]
+    subgraph DistLayer["7. Vector & Distributed Layer"]
+        VS["vector.py (VectorStore)"]
+        DVS["distributed/vector_cluster.py (DistributedVectorStore)"]
+        SC["distributed/sharding.py (ShardedCluster / ShardRouter)"]
+        RAFT["distributed/raft.py (RaftNode / RaftCluster)"]
+        TWO["distributed/txn_2pc.py (2PC Coordinator / Participant)"]
+        NODE["distributed/node.py (DatabaseNode + Transport)"]
     end
 
-    subgraph EngineLayer["Engine & Query Layer"]
+    subgraph InterfaceLayer["2. Interfaces & ORM Layer"]
+        IF["interfaces.py (9 Protocols, Record, QueryResult, Errors)"]
+        ORM["orm.py (MVCC-aware Table ORM)"]
+    end
+
+    subgraph EngineLayer["3. Engine & Query Layer"]
         DB["engine.py (SmartRetailDB)"]
-        QP["query.py (parse_select)"]
+        QP["query.py / vectorized.py / joins.py"]
+        OPT["optimizer.py / explain.py"]
     end
 
-    subgraph IndexLayer["Indexing Layer (src/smartdb/indexes/)"]
-        IM["manager.py (IndexManager + choose_index_type)"]
-        BP["bplus_tree.py (BPlusTree, in-memory)"]
-        LSM["lsm_tree.py (LSMTree, runs + tombstones)"]
+    subgraph TxnLayer["4. Transactions & Recovery (src/smartdb/txn/)"]
+        TM["manager.py (Transaction / TransactionManager)"]
+        MVCC["versions.py (MVCC Snapshots / Vacuum)"]
+        LM["lock_manager.py (Strict 2PL + Deadlocks)"]
+        WAL["wal.py / recovery.py (CRC32 WAL + ARIES)"]
     end
 
-    subgraph StorageLayer["Storage Layer (src/smartdb/storage/)"]
-        SCH["schema.py (Column, TableSchema)"]
-        ST["table.py (StorageTable)"]
-        LY["layouts.py (RowLayout / ColumnLayout)"]
-        POOL["buffer_pool.py (shared BufferPool: FIFO / LRU + pins)"]
-        ENC["encryption.py (TransformingBackend, optional)"]
-        PF["page_file.py (PageFile)"]
-        OS["object_store.py (LocalObjectStore)"]
+    subgraph IndexLayer["5. Indexing Layer (src/smartdb/indexes/)"]
+        IM["manager.py (IndexManager)"]
+        BP["bplus_tree.py (BPlusTree)"]
+        LSM["lsm_tree.py (LSMTree)"]
     end
 
-    subgraph Disk["Filesystem Persistence"]
-        CAT["catalog.json & indexes.json"]
-        PAGES["tables/*.pages or tables/Table/*.pages (or *.objects/*.obj)"]
-        RUNS["index_data/table/field/run_*.jsonl & tombstones.jsonl"]
+    subgraph StorageLayer["6. Storage Layer (src/smartdb/storage/)"]
+        ST["table.py / layouts.py / schema.py"]
+        POOL["buffer_pool.py (shared BufferPool + WAL hook)"]
+        BACK["page_file.py / object_store.py / encryption.py"]
     end
 
     CLI --> DB
     API --> ORM
     API --> DB
+    API --> SC
     WL --> DB
+    WL --> SC
+    BM --> DB
+    SC --> RAFT
+    SC --> NODE
+    DVS --> SC
+    TWO --> NODE
+    NODE --> DB
+    VS --> DB
     ORM --> DB
     ORM --> IF
     ORM --> ST
     ORM --> IM
-    DB --> IF
     DB --> QP
+    DB --> OPT
+    DB --> TM
     DB --> IM
     DB --> ST
-    DB --> SCH
-    DB --> CAT
-
+    TM --> MVCC
+    TM --> LM
+    TM --> WAL
+    WAL --> POOL
     IM --> BP
     IM --> LSM
-    LSM --> RUNS
-
-    ST --> SCH
-    ST --> LY
-    LY --> POOL
-    POOL --> ENC
-    POOL --> PF
-    POOL --> OS
-    ENC --> PF
-    ENC --> OS
-    PF --> PAGES
-    OS --> PAGES
-
-    BM1 --> POOL
-    BM1 --> PF
-    BM2 --> BP
-    BM2 --> LSM
+    ST --> POOL
+    POOL --> BACK
 ```
 
 ---
@@ -118,7 +122,9 @@ smart-retail-adb/
 │   ├── benchmark_optimizer.py        # Optimizer estimated cost vs measured time benchmark
 │   ├── benchmark_tpch.py             # TPC-H subset benchmark comparing plans against reference output
 │   ├── generate_m3_charts.py         # Pure-Python SVG bar-chart generator for M3 benchmark CSVs
+│   ├── generate_m6_charts.py         # Pure-Python SVG bar-chart generator for M1/M2 benchmark CSVs (#23)
 │   ├── metrics.py                    # Shared warm-up timing summary (mean/median/p95/stdev) & env metadata
+│   ├── run_suite.py                  # Unified reproducible benchmark runner + m6_suite_manifest.json (#22)
 │   └── results/
 │       ├── m3_environment.json       # Recorded OS, CPU, RAM, Python version for M3 benchmark runs
 │       ├── m3_joins.csv              # Measured M3 INNER JOIN benchmark results (warm-up + 5 repeats)
@@ -128,50 +134,52 @@ smart-retail-adb/
 │       └── charts/                   # Labeled pure-Python SVG latency charts for all 4 M3 benchmarks
 ├── docs/
 │   ├── ARCHITECTURE.md               # Authoritative architecture, interfaces, file map, and Mermaid diagrams
+│   ├── BENCHMARKS.md                 # Reproducible benchmark suite & command guide (M6 #22)
+│   ├── DISTRIBUTED.md                # M5 distributed architecture, Raft, 2PC, vector search, benchmarks
+│   ├── EVALUATION.md                 # M6 #23 performance, scalability & fault-tolerance evaluation report
+│   ├── FINAL_REPORT.md               # M6 #24 final technical report & deliverables summary
 │   ├── STUDENTS.md                   # Detailed undergraduate guide covering every part of the project
+│   ├── TRANSACTIONS.md               # M4 transactions, MVCC, Strict 2PL, WAL, and ARIES recovery guide
 │   ├── architecture.md               # Legacy M1/M2 notes (ignored — kept untouched)
 │   └── milestone-checklist.md        # M1/M2 completion checklist and submission reminders
 ├── src/
 │   └── smartdb/
-│       ├── __init__.py               # Public package re-exports (engine, ORM, models, protocols, errors)
+│       ├── __init__.py               # Public package re-exports (M1–M5 classes, models, protocols, errors)
 │       ├── cli.py                    # Interactive REPL (`smartdb`) and CLI argument parsing
-│       ├── engine.py                 # `SmartRetailDB` orchestrator, shared BufferPool, catalogs, CRUD, SQL
+│       ├── engine.py                 # `SmartRetailDB` orchestrator, shared BufferPool, catalogs, CRUD, SQL, vector_store()
 │       ├── explain.py                # `PlanNode`, `QueryPlan`, ASCII tree & reproducible JSON export
-│       ├── interfaces.py             # Protocols, `Record`, `QueryResult`, type aliases, error hierarchy
-│       ├── joins.py                  # `INNER JOIN` algorithms (nested-loop, hash, index nested-loop)
-│       ├── optimizer.py              # Table/column stats, selectivity, cost model, plan selection
-│       ├── orm.py                    # Lightweight ORM `Table` API over `SmartRetailDB`, storage, and indexes
+│       ├── interfaces.py             # 9 Protocols, `Record`, `QueryResult`, type aliases, error hierarchy
+│       ├── joins.py                  # `INNER JOIN` algorithms (nested-loop, hash, vectorized_hash, index nested-loop)
+│       ├── optimizer.py              # Table/column stats (MVCC-aware), selectivity, cost model, plan selection
+│       ├── orm.py                    # Lightweight MVCC-aware ORM `Table` API
 │       ├── query.py                  # Recursive-descent SQL SELECT parser, AST, binder, 3-valued evaluator
+│       ├── retail.py                 # `RetailStore` transactional end-to-end retail workflows (M6 #21)
+│       ├── vector.py                 # Fixed-dimensional MVCC-aware `VectorStore` & exact top-k search
 │       ├── vectorized.py             # `RecordBatch`, vectorized filter/projection, batch scan executor
+│       ├── distributed/              # Node RPC, transports, sharding, Raft, 2PC, distributed vector search
 │       ├── indexes/
 │       │   ├── __init__.py           # Public exports for the indexes subpackage
-│       │   ├── bplus_tree.py         # In-memory B+ Tree with duplicate buckets, remove, and leaf links
+│       │   ├── bplus_tree.py         # In-memory B+ Tree with duplicate buckets, remove, reset, and leaf links
 │       │   ├── lsm_tree.py           # Memtable + sorted JSONL runs + durable tombstones + compaction
 │       │   └── manager.py            # `choose_index_type` heuristic and `IndexManager` query-access facade
-│       └── storage/
-│           ├── __init__.py           # Public exports for the storage subpackage
-│           ├── buffer_pool.py        # Multi-stream FIFO/LRU page cache with pinning and dirty write-back
-│           ├── encryption.py         # Optional paired same-length page transform wrapper
-│           ├── layouts.py            # `RowLayout` (slotted JSON pages) and `ColumnLayout` (per-column streams)
-│           ├── object_store.py       # Local one-file-per-page backend adapter (`LocalObjectStore`)
-│           ├── page_file.py          # `PAGE_SIZE`, `PageBackend` protocol, contiguous `PageFile`
-│           ├── schema.py             # `Column`, `TableSchema`, `VALID_DTYPES`, validation, serialization
-│           └── table.py              # `StorageTable`: facade over `BufferPool` and `RowLayout`/`ColumnLayout`
-├── tests/
-│   ├── test_engine.py                # Engine lifecycle, shared pool, typed schemas, update/delete, index rebuild
-│   ├── test_explain.py               # EXPLAIN tree/JSON plans, export, read-only safety checks
-│   ├── test_indexes.py               # B+ Tree, LSM Tree (tombstones, compaction, reset), auto-selection tests
-│   ├── test_joins.py                 # Nested-loop, hash, index nested-loop JOIN equivalence & validation tests
-│   ├── test_optimizer.py             # Stats, selectivity, plan selection, force_plan, validation tests
-│   ├── test_orm_and_interfaces.py    # Protocol conformance, ORM `Table` CRUD/find/range/batches, validation errors
-│   ├── test_query.py                 # SELECT parser, precedence, NULL logic, parameterization, index range scans
-│   ├── test_storage.py               # PageFile, BufferPool (multi-stream, pins), schemas, layouts, backends
-│   ├── test_tpch.py                  # Deterministic TPC-H generator & reference checks across all plans
-│   ├── test_vectorized.py            # RecordBatch, equivalence with row-by-row, batch sizes, NULLs, errors
-│   └── test_workload.py              # Synthetic 5-table retail workload generator & incremental append test
+│       ├── storage/
+│       │   ├── __init__.py           # Public exports for the storage subpackage
+│       │   ├── buffer_pool.py        # Multi-stream FIFO/LRU page cache with pinning, dirty write-back, WAL hook
+│       │   ├── encryption.py         # Optional paired same-length page transform wrapper
+│       │   ├── layouts.py            # `RowLayout` (slotted JSON pages) and `ColumnLayout` (per-column streams)
+│       │   ├── object_store.py       # Local one-file-per-page backend adapter (`LocalObjectStore`)
+│       │   ├── page_file.py          # `PAGE_SIZE`, `PageBackend` protocol, contiguous `PageFile`
+│       │   ├── schema.py             # `Column`, `TableSchema`, `VALID_DTYPES`, validation, serialization
+│       │   └── table.py              # `StorageTable`: facade over `BufferPool` and `RowLayout`/`ColumnLayout`
+│       └── txn/                      # MVCC, Strict 2PL LockManager, CRC32 WAL & ARIES recovery
+├── tests/                            # 26 unittest modules (M1–M5 + integration, retail, benchmark suite tests)
 └── workloads/
+    ├── final_demo.py                 # One-command end-to-end M1–M6 final demonstration (#24)
     ├── generate_retail_data.py       # Deterministic generator (Products, Customers, Orders, OrderItems, Inventory)
-    └── generate_tpch_subset.py       # Deterministic 4-table TPC-H subset, 5 queries, reference evaluators
+    ├── generate_tpch_subset.py       # Deterministic 4-table TPC-H subset, 5 queries, reference evaluators
+    ├── retail_distributed_demo.py    # End-to-end M5 distributed demo
+    ├── retail_order_txn.py           # End-to-end M4 concurrent order & crash-recovery demo
+    └── retail_workflow_demo.py       # End-to-end M6 Smart Retail workflow CLI demo (#21)
 ```
 
 ### 2.2 Untracked / Ignored Local Directories
@@ -201,7 +209,9 @@ You may also see local directories that are **not** part of the active tracked c
 | Path | Role |
 | --- | --- |
 | `docs/ARCHITECTURE.md` | This document: authoritative architecture, component interfaces, project structure, file/directory reference, and Mermaid diagrams. |
+| `docs/DISTRIBUTED.md` | M5 distributed architecture, Raft, 2PC, distributed vector search, and benchmark analysis. |
 | `docs/STUDENTS.md` | Detailed, student-friendly guide explaining every layer of the codebase, how components interact, and how to use the APIs with examples. |
+| `docs/TRANSACTIONS.md` | M4 transactions, MVCC, Strict 2PL locking, deadlock detection, WAL, and ARIES recovery guide. |
 | `docs/architecture.md` | Legacy short list of M1/M2 notes. Intentionally ignored in favor of `docs/ARCHITECTURE.md`. |
 | `docs/milestone-checklist.md` | Checkbox tracker for M1 and M2 deliverables plus pre-submission reminders. |
 
@@ -287,7 +297,7 @@ Uses Python's standard `unittest` framework (run with `PYTHONPATH=src python -m 
 
 ### 4.1 Interface Contracts (`src/smartdb/interfaces.py`)
 
-All contracts are `@runtime_checkable` `typing.Protocol` classes so future query engine modules (parser, vectorized executor, join algorithms, optimizer, `EXPLAIN`) can depend on stable interfaces rather than concrete classes:
+All contracts are `@runtime_checkable` `typing.Protocol` classes (`SchemaProtocol`, `TableStorageProtocol`, `IndexProtocol`, `IndexAccessProtocol`, `QueryEngineProtocol`, `TransactionProtocol`, `VectorStoreProtocol`, `ClusterProtocol`, and `Transport` in `distributed/transport.py`) so query, transaction, vector, and distributed components depend on stable interfaces rather than concrete classes:
 
 ```mermaid
 classDiagram
@@ -386,7 +396,7 @@ Every specific database exception inherits from both `SmartDBError` and the matc
 3. **Write consistency through `SmartRetailDB`:** `Table.insert`, `Table.update`, and `Table.delete` always delegate to `SmartRetailDB` so every secondary index stays synchronized with storage.
 4. **Index rebuild on reopen:** On startup, `SmartRetailDB._load_indexes()` rebuilds all registered indexes (`BPLUS` and `LSM`) from live rows, resetting persisted LSM runs first so stale entries cannot linger after unindexed writes or crashes.
 5. **Range query semantics:** Bounds `low` and `high` are inclusive and optional (open-ended). `None` (SQL `NULL`) field values are excluded from range results. If `low > high`, an empty `QueryResult` is returned immediately.
-6. **Single-process, non-transactional:** Locking, WAL, MVCC, and crash recovery are scheduled for Milestone 4.
+6. **Transactions, recovery, and distributed coordination:** Single-node ACID transactions (`READ COMMITTED`, `REPEATABLE READ`, `SERIALIZABLE`), MVCC snapshots, CRC32 WAL, and 3-phase ARIES recovery live in `src/smartdb/txn/`. Distributed sharding, Raft replication, 2PC, and vector search live in `src/smartdb/distributed/` and `src/smartdb/vector.py`. All single-node read APIs (`execute`, `execute_result`, `execute_optimized`, `collect_table_stats`, `orm.Table`, `VectorStore`, and `DatabaseNode._handle_scan`) filter through MVCC visibility whenever version metadata is present (`len(db.txn.versions) > 0`).
 
 ### 4.4 Supported SQL-Like `SELECT` Grammar & Evaluation Semantics
 
@@ -728,33 +738,31 @@ sequenceDiagram
     T-->>App: QueryResult(columns, rows, table, plan)
 ```
 
-### 6.2 `SELECT` Execution Sequence (`execute` / `execute_result`)
+### 6.2 `SELECT` / `JOIN` Execution Sequence (`execute` / `execute_result`)
 
 ```mermaid
 sequenceDiagram
-    participant Caller as CLI / Python Caller
+    participant Caller as CLI / Python / DatabaseNode
     participant DB as SmartRetailDB
-    participant QP as parse_select
+    participant QP as parse_select + bind_parameters
+    participant TX as TransactionManager
     participant IM as IndexManager
     participant ST as StorageTable
 
-    Caller->>DB: execute_result(sql)
-    DB->>QP: parse_select(sql)
-    QP-->>DB: SelectQuery(table, field, value)
-    alt field is None (no WHERE)
-        DB->>ST: scan()
-        ST-->>DB: all records
-    else WHERE field = value
-        DB->>IM: search(table, field, value)
-        alt No index (returns None)
-            DB->>ST: scan(field, value)
-            ST-->>DB: matching records
-        else Index returns locators
-            loop For each unique locator
-                DB->>ST: get_record(locator)
-                DB->>DB: re-check record.get(field) == value
-            end
+    Caller->>DB: execute_result(sql, params, vectorized, join_algorithm, txn)
+    DB->>QP: parse_select(sql) + bind_parameters(...)
+    QP-->>DB: SelectQuery(table, columns, join, where)
+    DB->>TX: _acquire_read_locks() + snapshot_for(txn)
+    alt JOIN query
+        DB->>DB: execute_join(..., snapshot)
+    else Single-table equality/range on indexed column
+        DB->>IM: search / range_search
+        loop For each unique locator
+            DB->>TX: is_visible(table, locator, snapshot)
+            DB->>ST: get_record(locator)
         end
+    else Table scan (vectorized when not MVCC-filtered)
+        DB->>ST: iter_batches / iter_records(read_cols)
     end
     DB-->>Caller: QueryResult(columns, rows, table, plan)
 ```
@@ -767,6 +775,11 @@ sequenceDiagram
 flowchart TD
     ROOT["db_dir/"] --> CAT["catalog.json (table schemas, column types, layout, backend_kind)"]
     ROOT --> ICAT["indexes.json (table, field, index type)"]
+    ROOT --> WAL["wal.log (CRC32-framed WAL records, LSN chain)"]
+    ROOT --> META["txn_meta.json (checkpoint LSN, next_xid, commit metadata)"]
+    ROOT --> RAFT["raft_state.json (per Raft node: term, voted_for, log)"]
+    ROOT --> TWO_P["2pc_participant.json (per 2PC participant)"]
+    ROOT --> TWO_C["2pc_coordinator.json (coordinator log dir)"]
     ROOT --> TBL["tables/"]
     ROOT --> IDX["index_data/"]
 
@@ -781,14 +794,34 @@ flowchart TD
     IFLD --> RUN["run_00000000.jsonl, ..., tombstones.jsonl"]
 ```
 
-Both `catalog.json` and `indexes.json`, as well as LSM run flushes, are written to a `.tmp` sibling and atomically swapped in via `Path.replace()`.
+Metadata files (`catalog.json`, `indexes.json`, `txn_meta.json`, `raft_state.json`, `2pc_*.json`) and LSM run flushes are written to a `.tmp` sibling and atomically swapped in via `Path.replace()`.
 
 ---
 
 ## 8. Current Scope & Remaining Milestones
 
-- **Implemented:** Storage Engine (M1), Indexing (M2), Query Engine & Optimization (M3 Issues #2–#8), Transactions & Recovery (M4 Issues #9–#13), and Distributed Database & Vector Search (M5 Issues #14–#19).
-- **Remaining:** End-to-end integration, benchmarks, and final demonstration (M6).
+- **Implemented:** Storage Engine (M1), Indexing (M2), Query Engine & Optimization (M3 Issues #2–#8), Transactions & Recovery (M4 Issues #9–#13), Distributed Database & Vector Search (M5 Issues #14–#19), Component Integration (M6 #20), Smart Retail Workflows (M6 #21), Reproducible Benchmark Suite (M6 #22), Performance/Scalability/Fault-Tolerance Evaluation (M6 #23), and Final Technical Report & Demonstration (M6 #24).
+- **Deferred (optional):** Approximate Nearest-Neighbor Search (Issue #25, bonus, requires instructor approval).
+
+### M6 Issue #22 Reproducible Benchmark Suite
+
+- **`benchmarks/run_suite.py`:** Unified CLI runner orchestrating all 10 M1–M5 benchmark scripts with shared `--seed`, `--repeats`, `--only`, `--quick`, `--list`, and `--output-dir` flags, writing `m6_suite_manifest.json` (environment, git commit, config, commands, elapsed time, status).
+- **Consistent M5 CLIs:** `benchmark_distributed.py`, `benchmark_vector.py`, and `benchmark_distributed_vector.py` now accept `--repeats`, `--seed`, `--output`, `--chart`, and workload-size flags, matching M1–M4.
+- **Docs & test:** `docs/BENCHMARKS.md` documents the protocol and exact reproduction commands; `tests/test_benchmark_suite.py` smoke-tests the runner and manifest output.
+
+### M6 Issue #21 Smart Retail Workflows
+
+- **`src/smartdb/retail.py`:** `RetailStore` manages the 5 standard retail tables (`Products`, `Customers`, `Orders`, `OrderItems`, `Inventory`) with `BPLUS` indexes on primary/join keys. It supports product CRUD (keeping `Products.stock` and `Inventory.quantity_on_hand` in sync), customer CRUD, atomic multi-item `place_order()` inside a single transaction (raising `InsufficientStockError` and rolling back cleanly on stock shortages or mid-order failures), and multi-table `INNER JOIN` queries (`customer_orders`, `order_details`, `product_inventory`).
+- **Demo & tests:** `workloads/retail_workflow_demo.py` provides a self-contained CLI walkthrough (optional `--db` and `--layout`); `tests/test_retail_workflows.py` verifies CRUD, joins on row/column layouts, rollbacks, persistence, and the CLI demo runner.
+
+### M6 Issue #20 Integration Highlights & Known Limits
+
+- **Cross-layer MVCC & recovery fixes:** `BPlusTree.reset()` ensures WAL recovery rebuilds B+ Trees cleanly with no duplicates or loser keys; `IndexManager.add()`/`remove()` and `_rebuild_index()` skip `None` values; `TransactionManager.checkpoint()` returns the `int` checkpoint LSN; `orm.Table`, `CostBasedOptimizer.execute_plan()`, `collect_table_stats()`, `VectorStore`, and `DatabaseNode._handle_scan`/`_handle_update`/`_handle_delete` respect MVCC visibility; `execute_result()` and `execute_join()` report the actual plan executed when MVCC falls back from vectorized or index-nested-loop paths.
+- **Replicated shards & node RPCs:** `ShardedCluster` accepts optional `raft_groups: Mapping[str, RaftCluster]` so writes replicate via Raft consensus and reads target each shard's active leader (plain single-node shards continue to work unchanged). `DatabaseNode` exposes `create_index` and `execute` RPCs (also wrapped on `ShardedCluster`).
+- **Vector integration:** `SmartRetailDB.vector_store(table_name, dim)` provides direct local access. `DistributedVectorStore` routes writes through `ShardedCluster._write_shard()` (supporting Raft replication), passes `table`/`dim` in RPC payloads so multiple vector tables share one cluster without colliding, and exposes `get()` and `count()`.
+- **Interfaces & exports:** `src/smartdb/interfaces.py` adds `TransactionProtocol`, `VectorStoreProtocol`, `ClusterProtocol`, `redo_insert`/`redo_delete` on `TableStorageProtocol`, and `reset()` on `IndexProtocol`; `Transport` is `@runtime_checkable`. `src/smartdb/__init__.py` re-exports key M4 and M5 classes.
+- **End-to-end test suite:** `tests/test_integration.py` verifies protocol conformance, row/column parity across SQL/vectorized/optimizer/ORM, MVCC visibility, WAL recovery index rebuild, Raft-replicated shards with leader failover, 2PC updates/deletes without ghost rows, and multi-table distributed vector search.
+- **Known limitations:** Under MVCC (`len(db.txn.versions) > 0`), single-table scans and joins fall back to row-by-row visibility filtering (reported accurately in `plan`). `ShardedCluster` uses static modulo hashing (no live resharding). SQL remains limited to `SELECT`, two-table equality `INNER JOIN`, and `WHERE` (no `GROUP BY`, aggregates, `ORDER BY`, `LIMIT`, or SQL DML).
 
 ---
 
