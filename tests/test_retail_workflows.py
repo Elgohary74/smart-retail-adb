@@ -12,6 +12,7 @@ from smartdb import (
     SmartRetailDB,
     ValidationError,
 )
+from workloads.final_demo import run_final_demo
 from workloads.retail_workflow_demo import run_demo
 
 
@@ -142,6 +143,14 @@ class TestRetailWorkflows(unittest.TestCase):
         self.assertEqual(result["monitor_after_rollback"]["quantity_on_hand"], 3)
         self.assertEqual(result["persisted_keyboard"]["stock"], 10)
         self.assertEqual(result["persisted_order"]["total_amount"], 85.48)
+
+    def test_final_demo_runner(self) -> None:
+        result = run_final_demo()
+        self.assertEqual(result["order_1001_total"], 85.48)
+        self.assertEqual(result["sql_after_failover_ids"], [1, 3])
+        self.assertEqual(result["dist_vector_top2"], result["local_vector_top2"])
+        self.assertEqual(result["tpc_recovered_state"], "COMMITTED")
+        self.assertEqual(result["tpc_final_order"], [{"order_id": 500, "status": "PAID"}])
 
 
 if __name__ == "__main__":
