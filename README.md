@@ -65,7 +65,17 @@ PYTHONPATH=src python3 workloads/retail_order_txn.py          # M4 concurrent or
 PYTHONPATH=src python3 workloads/retail_distributed_demo.py   # M5 sharding, 2PC, Raft failover & vector search
 ```
 
-### 2. Interactive CLI
+### 2. Interactive Web GUI Studio (Zero Dependencies)
+
+Launch the local browser dashboard (SQL + `EXPLAIN` trees, Buffer Pool live stats, atomic Retail Orders & ARIES crash-recovery simulator, Vector & Hybrid ANN search, Raft/2PC demo, and all M1–M7 SVG charts):
+
+```bash
+smartdb-gui
+# or without installing:
+PYTHONPATH=src python3 -m smartdb.web_gui
+```
+
+### 3. Interactive CLI
 
 ```bash
 smartdb --db ./my_retail_db --buffer-frames 16 --policy LRU --backend page
