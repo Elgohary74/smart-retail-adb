@@ -2,7 +2,13 @@
 
 Welcome! This guide walks through **every part of Smart Retail DB** in plain language so you can understand, modify, and explain the codebase easily during demos and discussions.
 
-For diagrams and the exact file-by-file architecture reference, also see [ARCHITECTURE.md](ARCHITECTURE.md).
+For diagrams, measurements, and deep dives, see the companion docs:
+- [FINAL_REPORT.md](FINAL_REPORT.md) — complete M1–M6 + Bonus M7 technical report & rubric matrix
+- [ARCHITECTURE.md](ARCHITECTURE.md) — authoritative architecture, file map & Mermaid diagrams
+- [TRANSACTIONS.md](TRANSACTIONS.md) — M4 MVCC, locking, WAL & ARIES recovery
+- [DISTRIBUTED.md](DISTRIBUTED.md) — M5 nodes, sharding, Raft, 2PC & distributed vector search
+- [BENCHMARKS.md](BENCHMARKS.md) — unified reproducible benchmark suite guide
+- [EVALUATION.md](EVALUATION.md) — measured results, charts, fault-tolerance matrix & trade-offs
 
 ---
 
@@ -16,9 +22,9 @@ It is organized in **7 clean layers** from bottom (disk) to top (distributed nod
 2. **Buffer Pool** (`buffer_pool.py`) — keeps recently used pages in RAM and enforces the Write-Ahead Log rule before dirty writes.
 3. **Schemas, Layouts & Tables** (`schema.py`, `layouts.py`, `table.py`) — validate rows and pack them into pages (row-by-row or column-by-column).
 4. **Indexes** (`indexes/bplus_tree.py`, `indexes/lsm_tree.py`, `indexes/manager.py`) — speed up equality and range lookups without full scans.
-5. **Engine, Query, Optimizer, Interfaces & ORM** (`engine.py`, `query.py`, `vectorized.py`, `joins.py`, `optimizer.py`, `explain.py`, `interfaces.py`, `orm.py`, `cli.py`) — parse, optimize, execute, and explain SQL-like queries plus a Python ORM API.
+5. **Engine, Query, Optimizer, Interfaces, ORM & Retail API** (`engine.py`, `query.py`, `vectorized.py`, `joins.py`, `optimizer.py`, `explain.py`, `interfaces.py`, `orm.py`, `retail.py`, `cli.py`) — parse, optimize, execute, and explain SQL-like queries plus Python ORM and `RetailStore` APIs.
 6. **Transactions & Recovery** (`txn/`) — ACID transactions, MVCC snapshots, Strict 2PL locking with deadlock detection, CRC32 WAL, and ARIES recovery.
-7. **Vector Search & Distributed Layer** (`vector.py`, `distributed/`) — exact top-k similarity search, sharding, Raft replication, 2PC distributed transactions, and RPC transports.
+7. **Vector Search, ANN & Distributed Layer** (`vector.py`, `ann.py`, `distributed/`) — exact top-k similarity search, text embeddings, IVF-Flat ANN with hybrid SQL filtering, sharding, Raft replication, 2PC distributed transactions, and RPC transports.
 
 ---
 
@@ -53,6 +59,7 @@ Disk I/O is slow; RAM is fast. The `BufferPool` is a fixed-size cache of pages s
   - **`LRU`** (Least Recently Used): moves a page to the back whenever it is accessed, so it evicts whichever page hasn't been used for the longest time.
 - **Dirty write-back:** `write_page()` updates the page in RAM and adds its key to `_dirty`. It waits to write to disk until the page is evicted, `flush()` is called, or the database closes.
 - **Pinning:** `pin_page()` increments a pin counter so a page cannot be evicted while an operation is actively using it; `unpin_page()` releases it.
+- **WAL safety hook (`before_write`):** `TransactionManager` plugs `wal.flush()` into `pool.before_write`, so no dirty data page is ever written to disk until its log record is already safely flushed.
 - **Stats:** `db.buffer_stats()` calls `pool.snapshot()` to report hits, misses, hit rate, disk reads, disk writes, and evictions.
 
 ---
@@ -95,7 +102,7 @@ Both layouts also support `iter_batches(columns=..., batch_size=...)`, which yie
 - The shared (or local) `BufferPool`
 - Either `RowLayout` or `ColumnLayout`
 
-It gives higher layers simple methods: `insert`, `get_record`, `update`, `delete`, `iter_records`, `iter_batches`, `scan`, `flush`, and `close`.
+It gives higher layers simple methods: `insert`, `get_record`, `update`, `delete`, `iter_records`, `iter_batches`, `scan`, `flush`, and `close` — plus `redo_insert` and `redo_delete`, which ARIES recovery uses to replay logged changes idempotently after a crash.
 
 ---
 
@@ -109,6 +116,7 @@ Without an index, finding `product_id = 42` means reading every page in the tabl
 - Leaf nodes store sorted keys, lists of locators (so duplicate keys work), and a `next` pointer to the right-hand leaf.
 - That linked list of leaves makes `range_search(low, high)` fast: jump to `low`, then walk `leaf.next` until `key > high`.
 - `remove(key, locator)` drops the locator from the bucket (without rebalancing).
+- `reset()` clears all keys and locators so crash recovery can rebuild the tree cleanly without duplicates or rolled-back entries.
 - Rebuilt from live table rows whenever the database reopens.
 
 ### LSM Tree (`lsm_tree.py`)
@@ -122,6 +130,7 @@ Without an index, finding `product_id = 42` means reading every page in the tabl
 ### Auto-Selection & `IndexManager` (`manager.py`)
 - `choose_index_type(reads, writes)` picks **`"LSM"`** if `writes > max(1, reads) * 2` (write-heavy), and **`"BPLUS"`** otherwise (read-heavy).
 - `IndexManager` stores active `(kind, index)` pairs keyed by `(table, field)`.
+- `add()` and `remove()` safely skip `None` (`NULL`) values so nullable indexed columns never crash.
 - It provides the query engine with a unified interface:
   - `has_index(table, field)` — check if an index exists.
   - `indexed_fields(table)` — list indexed columns on a table.
@@ -136,11 +145,12 @@ Without an index, finding `product_id = 42` means reading every page in the tabl
 ### `SmartRetailDB` (`src/smartdb/engine.py`)
 This is the main coordinator you create to open or create a database directory:
 - Loads `catalog.json` (table schemas, layouts, backends) and `indexes.json` (index definitions).
-- Creates **one shared `BufferPool`** for all tables.
-- Rebuilds every index on startup from live rows (resetting persisted LSM runs first so indexes can never disagree with storage).
+- Creates **one shared `BufferPool`** for all tables and wires in `TransactionManager` (which runs crash recovery automatically on startup).
+- Rebuilds every index on startup from live rows (resetting both B+ Tree and persisted LSM runs first so indexes can never disagree with storage).
 - Keeps indexes up to date on every `insert()`, `update()`, and `delete()`.
-- Runs simple SQL queries through `execute(sql)` (returns `list[dict]`) and `execute_result(sql)` (returns a structured `QueryResult`).
-- Explains whether a query uses a `TABLE SCAN` or an `INDEX LOOKUP` via `explain(sql)`.
+- Runs SQL-like queries through `execute(sql)`, `execute_result(sql)`, and `execute_optimized(sql)`, plus `analyze()`, `optimize()`, and `explain(sql, format="summary"|"tree"|"json")`.
+- Exposes transactions via `begin()`, `checkpoint()` (returns the checkpoint LSN `int`), `vacuum()`, and `simulate_crash()` (for crash-recovery tests/demos).
+- Exposes vector search via `vector_store(table_name, dim)` (exact baseline) and `ann_index(table_name, dim, ...)` (Bonus M7 IVF-Flat ANN).
 - Gives ORM access via `db.table("Products")`, plus `db.list_tables()` and `db.get_schema("Products")`.
 
 ### Query Parser & Evaluator (`src/smartdb/query.py`)
@@ -193,10 +203,10 @@ print(db.explain("SELECT name FROM Products WHERE price >= 20", vectorized=True,
 ```
 
 - Always produces the **exact same output** as row-by-row execution (including `NULL` handling and error checks).
-- Works on empty tables, single-row tables, and large multi-page tables in both `row` and `column` layouts.
+- Works on empty tables, single-row tables, and large multi-page tables in both `row` and `column` layouts. (Note: when MVCC versions are active, single-table scans and joins fall back to row-by-row visibility filtering, and `plan` honestly reports the fallback.)
 - To measure the speedup yourself:
   ```bash
-  PYTHONPATH=src python benchmarks/benchmark_vectorized.py --records 5000 --batch-sizes 64,256,1024 --repeats 3
+  PYTHONPATH=src python3 benchmarks/benchmark_vectorized.py --records 5000 --batch-sizes 64,256,1024 --repeats 5
   ```
   Measured results are saved in `benchmarks/results/m3_vectorized.csv`.
 
@@ -223,7 +233,7 @@ Key rules to know for demos:
 
 To run the join benchmark yourself:
 ```bash
-PYTHONPATH=src python benchmarks/benchmark_joins.py --repeats 3 --seed 42
+PYTHONPATH=src python3 benchmarks/benchmark_joins.py --repeats 5 --seed 42
 ```
 Measured results are saved in `benchmarks/results/m3_joins.csv`.
 
@@ -244,7 +254,7 @@ report = db.execute_optimized("SELECT product_id FROM Products WHERE product_id 
 print(report.optimization.selected.plan_type, report.actual_rows, report.actual_elapsed_seconds)
 ```
 
-You can also pass `force_plan="table_scan"` (or `"hash"`, etc.) to compare estimated vs. actual times across plans. Run `PYTHONPATH=src python benchmarks/benchmark_optimizer.py --repeats 3 --seed 42` to reproduce the saved comparison in `benchmarks/results/m3_optimizer.csv`.
+You can also pass `force_plan="table_scan"` (or `"hash"`, etc.) to compare estimated vs. actual times across plans. Run `PYTHONPATH=src python3 benchmarks/benchmark_optimizer.py --repeats 5 --seed 42` to reproduce the saved comparison in `benchmarks/results/m3_optimizer.csv`.
 
 ### `EXPLAIN` & Query Plan Visualization (`src/smartdb/explain.py`)
 Want to see *how* the database plans to run your query without actually touching any data? Use `db.explain(..., format="tree"|"json")` or `db.explain_plan(sql)`:
@@ -275,10 +285,14 @@ This file defines the contracts that connect storage, indexes, the query engine,
 
 - **Protocols** (checked via Python's `@runtime_checkable` `Protocol` — no rigid base classes needed!):
   - `SchemaProtocol` — satisfied by `TableSchema`
-  - `TableStorageProtocol` — satisfied by `StorageTable`
-  - `IndexProtocol` — satisfied by `BPlusTree` and `LSMTree`
+  - `TableStorageProtocol` — satisfied by `StorageTable` (includes `redo_insert`/`redo_delete`)
+  - `IndexProtocol` — satisfied by `BPlusTree` and `LSMTree` (includes `reset()`)
   - `IndexAccessProtocol` — satisfied by `IndexManager`
   - `QueryEngineProtocol` — satisfied by `SmartRetailDB`
+  - `TransactionProtocol` — satisfied by `Transaction`
+  - `VectorStoreProtocol` — satisfied by `VectorStore`
+  - `ClusterProtocol` — satisfied by `ShardedCluster`
+  - `Transport` (in `distributed/transport.py`) — satisfied by `InMemoryTransport` and `HttpTransport`
 - **Data Models:**
   - `Record(table, values, locator)` — represents a single row with dict-like access (`rec["name"]`, `rec.get("price")`, `"name" in rec`, `rec.to_dict()`).
   - `QueryResult(columns, rows, table, plan)` — represents query output with `len(res)`, iteration, indexing (`res[0]`), `res.first()`, `res.is_empty()`, `res.to_dicts()`, and the execution `plan` string.
@@ -333,7 +347,8 @@ with SmartRetailDB("my_retail_db") as db:
 
 **Important things to notice in `orm.py`:**
 - Every write (`insert`, `update`, `delete`) goes through `SmartRetailDB`, so indexes and storage pages can never get out of sync.
-- Reads (`find`, `find_records`, `range`) automatically check `db.index_manager.has_index(...)`: if an index exists on a filtered column, they use it and then re-check the full row; otherwise they fall back to a table scan.
+- Reads (`get`, `iter_records`, `iter_batches`, `all`, `find`, `find_records`, `range`) automatically check **MVCC visibility** whenever transactions have been used, so you never accidentally see uncommitted or old deleted rows.
+- Reads (`find`, `find_records`, `range`) also check `db.index_manager.has_index(...)`: if an index exists on a filtered column, they use it and then re-check the full row; otherwise they fall back to a table scan.
 - All inputs (column names, record shapes, locators, `batch_size`, range bounds) are validated up front with clear errors.
 
 ---
@@ -349,36 +364,36 @@ TPC-H is the classic decision-support benchmark used to test database query engi
 - **How correctness is checked:** `reference_result()` computes the expected answer using plain Python loops and dicts completely outside Smart Retail DB. Every test and benchmark run asserts the database output matches that independent reference across *all* valid plans!
 - **Reproduce the saved benchmark (`benchmarks/results/m3_tpch.csv`):**
   ```bash
-  PYTHONPATH=src python benchmarks/benchmark_tpch.py --customers 200 --orders 600 --parts 200 --lineitems-per-order 3 --seed 42 --repeats 3
+  PYTHONPATH=src python3 benchmarks/benchmark_tpch.py --customers 200 --orders 600 --parts 200 --lineitems-per-order 3 --seed 42 --repeats 5
   ```
 - **Unsupported TPC-H features (for now):** `GROUP BY`, `HAVING`, `ORDER BY`, `LIMIT`, aggregates, `CASE WHEN`, `LIKE`, `IN`, `BETWEEN`, subqueries, `EXISTS`, 3+-way joins, outer joins, and arithmetic expressions in `SELECT`/`WHERE`.
-
-### Reproducible Benchmarks & Charts (`benchmarks/`)
-All four M3 benchmarks (`benchmark_vectorized.py`, `benchmark_joins.py`, `benchmark_optimizer.py`, `benchmark_tpch.py`) follow the course measurement protocol:
-- Run **1 warm-up pass** followed by **5 measured repeats** (`--repeats 5`).
-- Report **`mean_ms`, `median_ms`, `p95_ms`, and `stdev_ms`** alongside raw per-repeat rows.
-- Record machine/OS/CPU/RAM/Python metadata in `benchmarks/results/m3_environment.json`.
-- Generate labeled SVG bar charts (zero dependencies) with:
-  ```bash
-  PYTHONPATH=src python benchmarks/generate_m3_charts.py
-  ```
-  Charts are saved in `benchmarks/results/charts/`.
 
 ### Synthetic Retail Workload (`workloads/generate_retail_data.py`)
 Creates and populates all 5 retail tables (`Products`, `Customers`, `Orders`, `OrderItems`, `Inventory`) with deterministic IDs and consistent order totals. Running it again appends new rows starting from `max(id) + 1` instead of wiping the database.
 
-### Benchmarks (`benchmarks/`)
-- `benchmark_storage.py`: compares `FIFO` vs `LRU` buffer-pool hit rates on identical hot/cold access traces.
-- `benchmark_indexes.py`: compares `BPLUS` vs `LSM` (build time, index size, point/range lookup, read-heavy and write-heavy mixes) and indexed lookup vs full table scan, with 1 warm-up + 5 repeats. Results are committed in `benchmarks/results/`.
+### Unified Reproducible Benchmarks & Charts (`benchmarks/`)
+All **11 benchmark suites** (`storage`, `indexes`, `vectorized`, `joins`, `optimizer`, `tpch`, `txn`, `distributed`, `vector`, `distributed_vector`, and Bonus M7 `ann`) share the same measurement protocol (**1 warm-up pass + 5 measured repeats**, reporting `mean_ms`, `median_ms`, `p95_ms`, `stdev_ms`, throughput, and correctness assertions):
+- Run all suites together (writes CSVs + `m6_suite_manifest.json`):
+  ```bash
+  PYTHONPATH=src python3 benchmarks/run_suite.py --list
+  PYTHONPATH=src python3 benchmarks/run_suite.py --quick --output-dir /tmp/smartdb_bench_smoke
+  PYTHONPATH=src python3 benchmarks/run_suite.py --seed 42 --repeats 5
+  ```
+- Regenerate labeled zero-dependency SVG charts for M1–M3 (M4, M5, and M7 scripts write their own charts automatically):
+  ```bash
+  PYTHONPATH=src python3 benchmarks/generate_m3_charts.py
+  PYTHONPATH=src python3 benchmarks/generate_m6_charts.py
+  ```
+  All 11 charts live in `benchmarks/results/charts/`. See [BENCHMARKS.md](BENCHMARKS.md) and [EVALUATION.md](EVALUATION.md).
 
 ---
 
 ## 8. Running the Tests
 
-From the repository root:
+From the repository root (**146 tests across 27 modules**):
 
 ```bash
-PYTHONPATH=src python -m unittest discover -s tests -v
+PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
 
 | Test file | What it verifies |
@@ -418,8 +433,8 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 1. **User calls** `db.table("Products").find(product_id=1, columns=["name"])`.
 2. **`Table.find`** checks that `"product_id"` and `"name"` exist in `TableSchema` (else raises `ColumnNotFoundError`).
 3. **`Table`** asks `db.index_manager.has_index("Products", "product_id")`.
-4. **If indexed:** calls `index_manager.search(...)` → B+ Tree or LSM returns matching `(page_id, slot_id)` locators → `StorageTable.get_record(locator)` fetches each row through `BufferPool` → re-checks filters → projects `["name"]`.
-5. **If not indexed:** calls `StorageTable.iter_records(columns=["name", "product_id"])` (in `ColumnLayout`, only those two column files are read!) → filters rows → projects `["name"]`.
+4. **If indexed:** calls `index_manager.search(...)` → B+ Tree or LSM returns matching `(page_id, slot_id)` locators → checks **MVCC visibility** (if transactions are active) → `StorageTable.get_record(locator)` fetches each row through `BufferPool` → re-checks filters → projects `["name"]`.
+5. **If not indexed:** calls `StorageTable.iter_records(columns=["name", "product_id"])` (in `ColumnLayout`, only those two column files are read!) → skips invisible MVCC versions → filters rows → projects `["name"]`.
 6. **Returns** `QueryResult(columns=("name",), rows=[...], table="Products", plan="...")`.
 
 ---
@@ -429,13 +444,22 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 A *transaction* groups several changes so they all happen or none do. Read [TRANSACTIONS.md](TRANSACTIONS.md) for the full story.
 
 - `with db.begin() as tx:` starts a transaction; leaving the block commits, an exception rolls back.
+  ```python
+  with db.begin("REPEATABLE READ") as tx:
+      rows = tx.find("Inventory", "sku = ?", [1])
+      loc, inv = rows[0]
+      tx.update("Inventory", loc, {"sku": 1, "qty": inv["qty"] - 1})
+      tx.insert("Orders", {"oid": 10, "sku": 1, "qty": 1})
+  ```
 - Each transaction remembers what it did (its **write set**). Rollback just undoes those steps in reverse order.
-- We never overwrite a row. An update closes the old *version* (sets `xmax`) and adds a new one (`xmin`). Other transactions look at the ids to decide which version they may see. That is MVCC.
-- Tests: `tests/test_txn_lifecycle.py`.
-- **Isolation levels (#10):** READ COMMITTED re-reads the latest committed data for each statement; REPEATABLE READ keeps one snapshot for the whole transaction. Two transactions changing the same row cannot both win: the second gets `WriteConflictError`. `db.vacuum()` cleans old versions nobody can see. Tests: `tests/test_mvcc.py`.
-- **WAL & Crash Recovery (#11):** every write is logged to `wal.log` before its data page can hit disk. On startup after a crash, `recovery.py` runs Analysis (find unfinished transactions), Redo (replay committed/logged changes), and Undo (roll back unfinished transactions with CLRs), then rebuilds indexes. Tests: `tests/test_wal_recovery.py`.
-- **Lock Manager & Deadlocks (#12):** `lock_manager.py` coordinates concurrent writers with Shared (`S`) and Exclusive (`X`) locks. If two threads wait on each other in a cycle, the wait-for graph detects the deadlock and aborts the youngest transaction so the other finishes. Tests: `tests/test_locks_deadlocks.py`.
-- **Isolation & Query Integration (#13):** `tx.execute('SELECT ...')` and `JOIN` queries respect your transaction's snapshot, and `SERIALIZABLE` adds table-level `S`/`X` locks to prevent write skew. Run `workloads/retail_order_txn.py` for a live crash-recovery demo. Tests: `tests/test_isolation_integration.py`.
+- We never overwrite a row. An update closes the old *version* (sets `xmax`) and adds a new one (`xmin`). Other transactions look at the ids to decide which version they may see. That is **MVCC**.
+- **Isolation levels (#10):** `READ COMMITTED` re-reads the latest committed data for each statement; `REPEATABLE READ` keeps one snapshot for the whole transaction; `SERIALIZABLE` adds table-level `S`/`X` locks to prevent write skew. Two transactions changing the same row cannot both win — the second gets `WriteConflictError`. `db.vacuum()` cleans old versions nobody can see.
+- **WAL & ARIES Crash Recovery (#11):** every write is CRC32-checksummed and logged to `wal.log` before its data page can hit disk (`BufferPool.before_write`). `db.checkpoint()` flushes WAL + dirty pages and returns the checkpoint LSN (`int`). On startup after a crash, `recovery.py` runs:
+  1. **Analysis** — find transactions that never committed (**losers**).
+  2. **Redo** — replay logged changes after the last checkpoint using idempotent `redo_insert`/`redo_delete`.
+  3. **Undo** — roll back losers in reverse order, writing **CLRs** so even a crash *during* recovery resumes cleanly, then rebuild all indexes.
+- **Lock Manager & Deadlocks (#12):** `lock_manager.py` coordinates concurrent writers with Shared (`S`) and Exclusive (`X`) locks. If two threads wait on each other in a cycle, the wait-for graph detects the deadlock and aborts the youngest transaction (`DeadlockError`) so the other finishes.
+- **Query Integration (#13):** `tx.execute(...)`, `tx.execute_result(...)`, and `tx.execute_optimized(...)` all run under the transaction's MVCC snapshot (and `SERIALIZABLE` locks). Run `PYTHONPATH=src python3 workloads/retail_order_txn.py` for a live crash-recovery demo.
 
 ---
 
@@ -444,12 +468,14 @@ A *transaction* groups several changes so they all happen or none do. Read [TRAN
 Milestone 5 puts multiple `SmartRetailDB` instances together into a distributed database and adds exact vector similarity search — still using **only Python's standard library**. See [DISTRIBUTED.md](DISTRIBUTED.md) for full details.
 
 1. **Nodes & RPC (`src/smartdb/distributed/{protocol,transport,node}.py`, Issue #14):**
-   - Each `DatabaseNode` wraps one local `SmartRetailDB` directory and handles JSON `RPCMessage` requests (`ping`, `status`, `create_table`, `insert`, `scan`, `update`, `delete`).
+   - Each `DatabaseNode` wraps one local `SmartRetailDB` directory and handles JSON `RPCMessage` requests (`ping`, `status`, `create_table`, `create_index`, `insert`, `scan`, `execute`, `update`, `delete`).
+   - `_handle_scan`, `_handle_update`, and `_handle_delete` respect MVCC visibility (so 2PC updates/deletes never leave stale ghost rows), and `_handle_scan` uses secondary indexes when available.
    - `InMemoryTransport` is used in fast unit tests and lets us simulate crashed nodes and network partitions. `HttpNodeServer` + `HttpTransport` run real localhost HTTP servers (`POST /rpc`).
    - `HttpTransport` uses `ProxyHandler({})` so local `127.0.0.1` traffic never gets accidentally routed through an `HTTP_PROXY` environment variable.
 2. **Data Sharding (`src/smartdb/distributed/sharding.py`, Issue #15):**
    - `ShardRouter` hashes `f"{table}:{key}"` with **SHA-256** (not Python's random `hash()`) and takes `% len(node_ids)` so every node gets the same routing decision on every machine.
    - `Orders` and `OrderItems` both shard by `order_id` so related rows live on the same node.
+   - `ShardedCluster` supports `create_index`, `execute` (routed or fan-out SQL), and optional `raft_groups` so each shard can be replicated by Raft!
 3. **Replication & Raft Consensus (`src/smartdb/distributed/raft.py`, Issue #16):**
    - Replicas keep a persistent log in `raft_state.json` (plus `current_term`, `voted_for`, and `last_applied` so restarts never apply the same command twice).
    - A leader is elected by majority vote (`N // 2 + 1`). Only the leader accepts writes (`NotLeaderError` on followers), replicates entries to peers, commits once a majority has the entry, and applies them in order to `SmartRetailDB`.
@@ -460,20 +486,22 @@ Milestone 5 puts multiple `SmartRetailDB` instances together into a distributed 
      - Phase 2: if everyone voted commit, the coordinator logs `COMMITTING` and sends `2pc_commit` (each shard applies inside a local `with db.begin() as tx:`); otherwise it logs `ABORTING` and sends `2pc_abort`.
    - `recover()` replays `2pc_coordinator.json` after crashes: presumed abort before the decision, redo commit after `COMMITTING`.
 5. **Exact Top-k Vector Search (`src/smartdb/vector.py`, Issue #17):**
-   - `VectorStore` stores fixed-length float vectors directly in a `SmartRetailDB` table (no separate database).
+   - `VectorStore` (also via `db.vector_store(table_name, dim)`) stores fixed-length float vectors directly in a `SmartRetailDB` table (no separate database) and respects MVCC visibility.
    - Rejects wrong dimensions, `bool`, `NaN`, and `Inf`. Zero vectors return `0.0` cosine similarity. Ties break deterministically by `record_id` ascending.
+   - Supports optional SQL-like hybrid filtering (`where="category = ?", params=["Accessories"]`) reusing the M3 query evaluator.
    - Tested against a pure-Python `full_scan_reference()` baseline for both `cosine` and `euclidean`.
 6. **Distributed Vector Search (`src/smartdb/distributed/vector_cluster.py`, Issue #19):**
-   - `DistributedVectorStore` shards vectors across nodes by `record_id`, asks every shard for its local top-`k`, and calls `merge_top_k()` to deduplicate IDs and pick the exact global top-`k`.
+   - `DistributedVectorStore` shards vectors across nodes by `record_id`, supports multiple vector tables on one cluster safely (passing `table`/`dim` in every RPC), routes writes through Raft when `raft_groups` are configured, and provides `add`, `get`, `delete`, `count`, and `search`.
+   - `search()` asks every shard for its local top-`k` and calls `merge_top_k()` to deduplicate IDs and pick the exact global top-`k`.
    - If a shard is down, `allow_partial=False` raises `NodeUnavailableError`, while `allow_partial=True` returns partial results with `is_partial=True` and `failed_shards`.
 
 ### Quick Demo Commands (M5)
 ```bash
 PYTHONPATH=src python3 workloads/retail_distributed_demo.py
 PYTHONPATH=src python3 -m unittest tests/test_distributed_arch.py tests/test_sharding.py tests/test_raft.py tests/test_distributed_txn.py tests/test_vector_search.py tests/test_distributed_vector.py -v
-PYTHONPATH=src:. python3 benchmarks/benchmark_distributed.py
-PYTHONPATH=src:. python3 benchmarks/benchmark_vector.py
-PYTHONPATH=src:. python3 benchmarks/benchmark_distributed_vector.py
+PYTHONPATH=src python3 benchmarks/benchmark_distributed.py
+PYTHONPATH=src python3 benchmarks/benchmark_vector.py
+PYTHONPATH=src python3 benchmarks/benchmark_distributed_vector.py
 ```
 
 ---
@@ -506,7 +534,7 @@ PYTHONPATH=src python3 workloads/retail_workflow_demo.py
 
 ### Reproducible Benchmark Suite (M6 Issue #22)
 
-Instead of running 10 benchmark scripts one by one, use `benchmarks/run_suite.py`:
+Instead of running 11 benchmark scripts one by one, use `benchmarks/run_suite.py`:
 ```bash
 PYTHONPATH=src python3 benchmarks/run_suite.py --list
 PYTHONPATH=src python3 benchmarks/run_suite.py --quick --output-dir /tmp/smartdb_bench_smoke
@@ -515,11 +543,64 @@ It saves raw CSVs, charts, and a `m6_suite_manifest.json` recording your machine
 
 ### One-Command Final Demo (M6 Issue #24)
 
+Runs all core features from M1 through Bonus M7 in one clean command using temporary directories:
 ```bash
 PYTHONPATH=src python3 workloads/final_demo.py
 ```
 
 ### Bonus M7: Text Embeddings, IVF ANN & Hybrid Search (Issue #25)
 
-`src/smartdb/ann.py` adds a zero-dependency `HashTextEmbedder` and a persistent `IVFIndex` (`db.ann_index(...)`) layered directly on top of `VectorStore`, plus optional SQL-like `where` filtering on both exact and approximate search. Run `PYTHONPATH=src python3 benchmarks/benchmark_ann.py` to compare Recall@k and latency against the exact baseline.
+Scanning every vector one by one is exact (`100%` recall) but gets slow as `N` grows. `src/smartdb/ann.py` adds three simple, zero-dependency pieces on top of `VectorStore`:
+
+1. **`HashTextEmbedder` (turning text into numbers):**
+   - Lowercases text, splits it into words and character n-grams (`2–4` letters), hashes each piece with `blake2b` into a fixed-length vector, and L2-normalizes it.
+   - `embed_record()` automatically saves `embedding_model`, `embedding_dim`, and `source_id` in the record metadata.
+   - `embed_batch()` reports how long embedding took separately from search time.
+2. **`IVFIndex` (fast approximate search):**
+   - Groups stored vectors into `n_lists` clusters using simple deterministic k-means (**Inverted File** layout) and saves them atomically to `ivf_<table_name>.json`.
+   - When you search, it picks the `n_probe` closest clusters instead of scanning everything! Probing fewer clusters is much faster; probing all clusters (`n_probe == n_lists`) matches the exact `VectorStore` baseline `100%` (`Recall@k = 1.0`).
+   - Supports `build()`, `rebuild()`, incremental `add()` (upsert), and `delete()`.
+3. **Hybrid SQL filtering (`where` + `params`):**
+   - Both `VectorStore.search()` and `IVFIndex.search()` reuse the M3 SQL parser to filter metadata (e.g., `where="category = ? AND price <= ?"`).
+   - **Honest trade-off:** at small `n_probe`, a strict metadata filter can drop matching rows that lived in unprobed clusters (**post-filtering**), reducing `Recall@k`. Increasing `n_probe` restores recall.
+
+```python
+from smartdb import HashTextEmbedder, SmartRetailDB, recall_at_k
+
+with SmartRetailDB("./ann_demo") as db:
+    embedder = HashTextEmbedder(dim=16)
+    ivf = db.ann_index("CatalogEmb", dim=16, n_lists=2, metric="cosine")
+    v, meta = embedder.embed_record("p1", "wireless gaming mouse", {"category": "Accessories", "price": 16.0})
+    ivf.store.add("p1", v, meta)
+    ivf.build()
+    q = embedder.embed("gaming mouse")
+    exact = ivf.store.search(q, k=2, where="category = ?", params=["Accessories"])
+    approx = ivf.search(q, k=2, n_probe=2, where="category = ?", params=["Accessories"])
+    print("Recall@2:", recall_at_k(approx, exact, 2))  # 1.0
+```
+
+Run the ANN benchmark and regenerate `benchmarks/results/m7_ann.csv` + `m7_ann_recall_latency.svg`:
+```bash
+PYTHONPATH=src python3 benchmarks/benchmark_ann.py --seed 42 --repeats 5
+```
+
+---
+
+## 13. On-Disk Files Cheat Sheet
+
+If you open a database folder after running Smart Retail DB, here is what every file does:
+
+| File / Folder | What's inside |
+| --- | --- |
+| `catalog.json` | Table names, column types, `NOT NULL` flags, layout (`row`/`column`), and backend (`page`/`objects`). |
+| `indexes.json` | Registered secondary indexes (`table`, `field`, `BPLUS` or `LSM`). |
+| `tables/*.pages` | Fixed 4 KB data pages for row tables (or `tables/<Table>/<col>.pages` + `_tombstones.pages` for column tables). |
+| `tables/*.objects/` | One `.obj` file per 4 KB page when using `--backend objects`. |
+| `index_data/<table>/<field>/` | Persisted LSM run files (`run_*.jsonl`) and `tombstones.jsonl`. |
+| `wal.log` | CRC32-checksummed Write-Ahead Log used by ARIES crash recovery. |
+| `txn_meta.json` | Last checkpoint LSN, next transaction ID, and commit bookkeeping. |
+| `raft_state.json` | Per Raft node: `current_term`, `voted_for`, and replicated log entries. |
+| `2pc_participant.json` | Per 2PC shard: prepared/committed/aborted distributed transactions. |
+| `2pc_coordinator.json` | Coordinator decision log used by `recover()` after crashes. |
+| `ivf_<table>.json` | Persisted Bonus M7 IVF-Flat centroids and cluster inverted lists. |
 
