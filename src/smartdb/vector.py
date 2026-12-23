@@ -7,6 +7,7 @@ from typing import Any, Sequence
 
 from .engine import SmartRetailDB
 from .interfaces import ValidationError
+from .query import bind_parameters, evaluate_where, parse_select
 
 VALID_METRICS = frozenset({"cosine", "euclidean"})
 
@@ -186,23 +187,39 @@ class VectorStore:
         return sum(1 for _ in self._iter_visible(txn))
 
     def search(
-        self, query: Sequence[float], k: int, metric: str = "cosine", *, txn: Any = None
+        self,
+        query: Sequence[float],
+        k: int,
+        metric: str = "cosine",
+        *,
+        where: str | None = None,
+        params: Any = None,
+        txn: Any = None,
     ) -> list[VectorSearchResult]:
-        """Exact top-k similarity search scanning vectors stored in SmartRetailDB."""
+        """Exact top-k similarity search with optional SQL-like WHERE metadata filtering."""
         norm_metric = validate_metric(metric)
         if k < 0:
             raise ValidationError(f"k must be non-negative, got {k}")
         q = validate_vector(query, self.dim)
         if k == 0:
             return []
+        where_expr = None
+        if where is not None:
+            where_expr = bind_parameters(
+                parse_select(f"SELECT * FROM {self.table_name} WHERE {where}"),
+                params,
+            ).where
         results: list[VectorSearchResult] = []
         for _, rec in self._iter_visible(txn):
+            meta = rec.get("metadata")
+            if where_expr is not None and not evaluate_where(where_expr, meta or {}):
+                continue
             vec = validate_vector(rec["vector"], self.dim)
             results.append(
                 VectorSearchResult(
                     record_id=str(rec["id"]),
                     score=score_vector(q, vec, norm_metric),
-                    metadata=rec.get("metadata"),
+                    metadata=meta,
                 )
             )
         results.sort(key=sort_key_for_metric(norm_metric))

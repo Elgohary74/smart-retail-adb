@@ -151,6 +151,8 @@ class TestRetailWorkflows(unittest.TestCase):
         self.assertEqual(result["dist_vector_top2"], result["local_vector_top2"])
         self.assertEqual(result["tpc_recovered_state"], "COMMITTED")
         self.assertEqual(result["tpc_final_order"], [{"order_id": 500, "status": "PAID"}])
+        self.assertEqual(result["ann_recall_at_2"], 1.0)
+        self.assertEqual(len(result["ann_hybrid_top2"]), 2)
 
 
 if __name__ == "__main__":

@@ -544,6 +544,20 @@ class SmartRetailDB:
 
         return VectorStore(self, table_name, dim)
 
+    def ann_index(
+        self,
+        table_name: str,
+        dim: int,
+        *,
+        n_lists: int = 16,
+        metric: str = "cosine",
+        seed: int = 42,
+    ):
+        """Open or create an IVFIndex over a VectorStore in this database (Bonus M7)."""
+        from .ann import IVFIndex
+
+        return IVFIndex(self.vector_store(table_name, dim), n_lists=n_lists, metric=metric, seed=seed)
+
     def begin(self, isolation: Isolation | str = Isolation.REPEATABLE_READ) -> Transaction:
         """Start a transaction. Use as ``with db.begin() as tx:`` (commit/rollback automatic)."""
         return self.txn.begin(isolation)
