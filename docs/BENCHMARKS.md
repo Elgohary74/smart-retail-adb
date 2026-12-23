@@ -46,6 +46,7 @@ PYTHONPATH=src python3 benchmarks/run_suite.py --only storage,joins,vector --rep
 | `distributed` | M5 Distributed | `benchmarks/benchmark_distributed.py` | `m5_distributed.csv` |
 | `vector` | M5 Exact Vector Search | `benchmarks/benchmark_vector.py` | `m5_vector.csv` |
 | `distributed_vector` | M5 Distributed Vector | `benchmarks/benchmark_distributed_vector.py` | `m5_distributed_vector.csv` |
+| `ann` | M7 Bonus ANN Vector | `benchmarks/benchmark_ann.py` | `m7_ann.csv` |
 
 ---
 

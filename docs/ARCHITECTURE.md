@@ -1,6 +1,6 @@
 # Smart Retail DB — Architecture
 
-> **Status:** Milestones 1–6 implemented (all required issues #2–#24 complete; optional bonus #25 ANN search deferred pending instructor approval).
+> **Status:** Milestones 1–6 (Issues #2–#24) and Optional Bonus Milestone 7 (Issue #25: Embeddings, IVF ANN & Hybrid Search) implemented.
 >
 > **Note:** `docs/architecture.md` (lowercase) is a legacy file and is intentionally ignored. This file (`docs/ARCHITECTURE.md`) is the authoritative architecture reference for the repository.
 
@@ -144,7 +144,8 @@ smart-retail-adb/
 │   └── milestone-checklist.md        # M1/M2 completion checklist and submission reminders
 ├── src/
 │   └── smartdb/
-│       ├── __init__.py               # Public package re-exports (M1–M5 classes, models, protocols, errors)
+│       ├── __init__.py               # Public package re-exports (M1–M7 classes, models, protocols, errors)
+│       ├── ann.py                    # Bonus M7: `HashTextEmbedder`, persistent `IVFIndex`, `recall_at_k` (#25)
 │       ├── cli.py                    # Interactive REPL (`smartdb`) and CLI argument parsing
 │       ├── engine.py                 # `SmartRetailDB` orchestrator, shared BufferPool, catalogs, CRUD, SQL, vector_store()
 │       ├── explain.py                # `PlanNode`, `QueryPlan`, ASCII tree & reproducible JSON export
@@ -800,8 +801,7 @@ Metadata files (`catalog.json`, `indexes.json`, `txn_meta.json`, `raft_state.jso
 
 ## 8. Current Scope & Remaining Milestones
 
-- **Implemented:** Storage Engine (M1), Indexing (M2), Query Engine & Optimization (M3 Issues #2–#8), Transactions & Recovery (M4 Issues #9–#13), Distributed Database & Vector Search (M5 Issues #14–#19), Component Integration (M6 #20), Smart Retail Workflows (M6 #21), Reproducible Benchmark Suite (M6 #22), Performance/Scalability/Fault-Tolerance Evaluation (M6 #23), and Final Technical Report & Demonstration (M6 #24).
-- **Deferred (optional):** Approximate Nearest-Neighbor Search (Issue #25, bonus, requires instructor approval).
+- **Implemented:** Storage Engine (M1), Indexing (M2), Query Engine & Optimization (M3 Issues #2–#8), Transactions & Recovery (M4 Issues #9–#13), Distributed Database & Vector Search (M5 Issues #14–#19), Component Integration (M6 #20), Smart Retail Workflows (M6 #21), Reproducible Benchmark Suite (M6 #22), Performance/Scalability/Fault-Tolerance Evaluation (M6 #23), Final Technical Report & Demonstration (M6 #24), and Bonus Embeddings / IVF ANN / Hybrid Search (M7 #25).
 
 ### M6 Issue #22 Reproducible Benchmark Suite
 

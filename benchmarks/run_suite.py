@@ -125,6 +125,16 @@ SUITES: tuple[SuiteSpec, ...] = (
         quick_args=("--dataset-size", "100", "--nodes", "1,2", "--k", "5"),
         description="Distributed exact top-k latency/QPS across shard counts vs reference",
     ),
+    SuiteSpec(
+        name="ann",
+        category="M7 Bonus ANN Vector",
+        script="benchmarks/benchmark_ann.py",
+        csv_name="m7_ann.csv",
+        output_flag="--output",
+        chart_name="m7_ann_recall_latency.svg",
+        quick_args=("--sizes", "100,250", "--n-lists", "8", "--n-probes", "1,4,8", "--k", "5"),
+        description="HashTextEmbedder + IVF-Flat ANN vs exact top-k Recall@k, latency, memory & hybrid filter",
+    ),
 )
 
 SUITE_MAP: dict[str, SuiteSpec] = {spec.name: spec for spec in SUITES}

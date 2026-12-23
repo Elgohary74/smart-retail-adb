@@ -1,3 +1,4 @@
+from .ann import HashTextEmbedder, IVFIndex, recall_at_k
 from .distributed import (
     ClusterConfig,
     DatabaseNode,
@@ -222,4 +223,7 @@ __all__ = [
     "TwoPhaseParticipant",
     "InsufficientStockError",
     "RetailStore",
+    "HashTextEmbedder",
+    "IVFIndex",
+    "recall_at_k",
 ]

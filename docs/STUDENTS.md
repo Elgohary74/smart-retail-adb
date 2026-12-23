@@ -409,6 +409,7 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 | `tests/test_integration.py` | End-to-end M1–M6 integration: protocols, exports, MVCC everywhere, WAL + B+Tree rebuild, Raft-replicated shards + SQL/indexes, 2PC updates/deletes, and multi-table distributed vector search (M6 #20) |
 | `tests/test_retail_workflows.py` | `RetailStore` CRUD, transactional multi-item orders, rollbacks, multi-table JOINs on row/column layouts, persistence, and CLI demo (M6 #21) |
 | `tests/test_benchmark_suite.py` | Unified `benchmarks/run_suite.py` registry, unknown-suite validation, `--quick` execution, manifest, and CSV correctness checks (M6 #22) |
+| `tests/test_ann_search.py` | Bonus M7 `HashTextEmbedder`, `IVFIndex` Recall@k vs exact, hybrid SQL `WHERE` filtering, upserts/deletes, and persistence (M7 #25) |
 
 ---
 
@@ -517,4 +518,8 @@ It saves raw CSVs, charts, and a `m6_suite_manifest.json` recording your machine
 ```bash
 PYTHONPATH=src python3 workloads/final_demo.py
 ```
+
+### Bonus M7: Text Embeddings, IVF ANN & Hybrid Search (Issue #25)
+
+`src/smartdb/ann.py` adds a zero-dependency `HashTextEmbedder` and a persistent `IVFIndex` (`db.ann_index(...)`) layered directly on top of `VectorStore`, plus optional SQL-like `where` filtering on both exact and approximate search. Run `PYTHONPATH=src python3 benchmarks/benchmark_ann.py` to compare Recall@k and latency against the exact baseline.
 

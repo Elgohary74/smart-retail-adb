@@ -13,6 +13,7 @@ if str(REPO_ROOT) not in sys.path:
 from smartdb import (
     DatabaseNode,
     DistributedVectorStore,
+    HashTextEmbedder,
     InMemoryTransport,
     InsufficientStockError,
     NodeConfig,
@@ -25,6 +26,7 @@ from smartdb import (
     TwoPhaseCommitCoordinator,
     TwoPhaseParticipant,
     full_scan_reference,
+    recall_at_k,
 )
 from workloads.retail_order_txn import run_crash_recovery_demo
 
@@ -171,6 +173,27 @@ def run_final_demo() -> dict[str, Any]:
             for n in tpc_nodes.values():
                 n.stop()
 
+        # 5. Bonus M7 (#25): Text embeddings, IVF ANN index, Recall@k, and hybrid SQL filtering
+        with SmartRetailDB(root / "ann_db") as adb:
+            embedder = HashTextEmbedder(dim=16)
+            ivf = adb.ann_index("CatalogEmb", dim=16, n_lists=2, metric="cosine", seed=42)
+            catalog = [
+                ("p-kbd", "mechanical gaming keyboard rgb switches", {"category": "Accessories", "price": 35.0}),
+                ("p-mse", "wireless ergonomic gaming mouse", {"category": "Accessories", "price": 16.0}),
+                ("p-mon", "4k ultrawide office monitor display", {"category": "Electronics", "price": 200.0}),
+                ("p-pad", "large desk mouse pad gaming mat", {"category": "Accessories", "price": 12.0}),
+            ]
+            for rid, text, meta in catalog:
+                vec, enriched = embedder.embed_record(rid, text, meta)
+                ivf.store.add(rid, vec, enriched)
+            ivf.build()
+            q_vec, embed_s = embedder.embed_batch(["wireless gaming mouse"])
+            exact_h = ivf.store.search(q_vec[0], k=2, where="category = ?", params=["Accessories"])
+            ann_h = ivf.search(q_vec[0], k=2, n_probe=2, where="category = ?", params=["Accessories"])
+            ann_recall = recall_at_k(ann_h, exact_h, 2)
+            assert ann_recall == 1.0
+            ann_hybrid_top = [r.record_id for r in ann_h]
+
     return {
         "order_1001_total": order_1001["total_amount"],
         "rollback_error": rollback_msg,
@@ -184,12 +207,15 @@ def run_final_demo() -> dict[str, Any]:
         "dist_vector_top2": dist_top,
         "tpc_recovered_state": recovered[0].state,
         "tpc_final_order": final_order,
+        "ann_recall_at_2": ann_recall,
+        "ann_hybrid_top2": ann_hybrid_top,
+        "ann_embed_ms": round(embed_s * 1000.0, 4),
     }
 
 
 def main() -> None:
     res = run_final_demo()
-    print("=== Smart Retail DB — Final End-to-End Demonstration (M1–M6) ===")
+    print("=== Smart Retail DB — Final End-to-End Demonstration (M1–M6 + Bonus M7) ===")
     print(f"\n[1] Retail Workflows, Optimizer & Local Vector (M1–M3, M6 #21)")
     print(f"    Committed order 1001 total: ${res['order_1001_total']:.2f}")
     print(f"    Order 1002 rolled back:     {res['rollback_error']}")
@@ -207,6 +233,9 @@ def main() -> None:
     print(f"\n[4] 2PC Cross-Shard Update & Crash Recovery (M5, M6 #20)")
     print(f"    Recovered tx state:         {res['tpc_recovered_state']}")
     print(f"    Orders (no ghost rows):     {res['tpc_final_order']}")
+    print(f"\n[5] Bonus: Text Embeddings, IVF ANN & Hybrid Search (M7 #25)")
+    print(f"    Query embedding time:       {res['ann_embed_ms']:.4f} ms")
+    print(f"    Hybrid top-2 (Accessories): {res['ann_hybrid_top2']} (Recall@2={res['ann_recall_at_2']:.2f})")
     print("\nFinal demonstration completed successfully.")
 
 

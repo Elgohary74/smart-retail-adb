@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="334" viewBox="0 0 920 334">
+<style>text{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;fill:#0f172a}</style>
+<rect width="920" height="334" fill="#ffffff"/>
+<text x="24" y="34" font-size="18" font-weight="700">M7 Bonus IVF ANN vs Exact Top-10 (N=4000)</text>
+<text x="24" y="56" font-size="12" fill="#475569">Median search latency (ms) over 5 repeats after 1 warm-up with Recall@10 vs exact baseline</text>
+<line x1="272.0" y1="72" x2="272.0" y2="288" stroke="#e2e8f0"/>
+<text x="272.0" y="306" font-size="11" fill="#64748b" text-anchor="middle">0.00</text>
+<line x1="377.0" y1="72" x2="377.0" y2="288" stroke="#e2e8f0"/>
+<text x="377.0" y="306" font-size="11" fill="#64748b" text-anchor="middle">10.26</text>
+<line x1="482.0" y1="72" x2="482.0" y2="288" stroke="#e2e8f0"/>
+<text x="482.0" y="306" font-size="11" fill="#64748b" text-anchor="middle">20.51</text>
+<line x1="587.0" y1="72" x2="587.0" y2="288" stroke="#e2e8f0"/>
+<text x="587.0" y="306" font-size="11" fill="#64748b" text-anchor="middle">30.77</text>
+<line x1="692.0" y1="72" x2="692.0" y2="288" stroke="#e2e8f0"/>
+<text x="692.0" y="306" font-size="11" fill="#64748b" text-anchor="middle">41.02</text>
+<text x="482.0" y="322" font-size="12" fill="#334155" text-anchor="middle">Median latency (ms) — lower is faster</text>
+<text x="260" y="96" font-size="12" text-anchor="end">Exact baseline (N=4000)</text>
+<rect x="272" y="83" width="420.0" height="18" rx="3" fill="#64748b"/>
+<text x="698.0" y="96" font-size="11" fill="#334155">41.023 ms (Recall@10=1.00, 24 QPS)</text>
+<text x="260" y="126" font-size="12" text-anchor="end">IVF n_probe=1/32</text>
+<rect x="272" y="113" width="8.0" height="18" rx="3" fill="#2563eb"/>
+<text x="286.0" y="126" font-size="11" fill="#334155">0.785 ms (Recall@10=0.98, 52.23x)</text>
+<text x="260" y="156" font-size="12" text-anchor="end">IVF n_probe=2/32</text>
+<rect x="272" y="143" width="9.1" height="18" rx="3" fill="#2563eb"/>
+<text x="287.1" y="156" font-size="11" fill="#334155">0.887 ms (Recall@10=1.00, 46.24x)</text>
+<text x="260" y="186" font-size="12" text-anchor="end">IVF n_probe=4/32</text>
+<rect x="272" y="173" width="14.4" height="18" rx="3" fill="#2563eb"/>
+<text x="292.4" y="186" font-size="11" fill="#334155">1.404 ms (Recall@10=1.00, 29.22x)</text>
+<text x="260" y="216" font-size="12" text-anchor="end">IVF n_probe=8/32</text>
+<rect x="272" y="203" width="30.2" height="18" rx="3" fill="#2563eb"/>
+<text x="308.2" y="216" font-size="11" fill="#334155">2.946 ms (Recall@10=1.00, 13.92x)</text>
+<text x="260" y="246" font-size="12" text-anchor="end">IVF n_probe=16/32</text>
+<rect x="272" y="233" width="75.0" height="18" rx="3" fill="#2563eb"/>
+<text x="353.0" y="246" font-size="11" fill="#334155">7.325 ms (Recall@10=1.00, 5.60x)</text>
+<text x="260" y="276" font-size="12" text-anchor="end">IVF n_probe=32/32</text>
+<rect x="272" y="263" width="132.1" height="18" rx="3" fill="#2563eb"/>
+<text x="410.1" y="276" font-size="11" fill="#334155">12.899 ms (Recall@10=1.00, 3.18x)</text>
+</svg>

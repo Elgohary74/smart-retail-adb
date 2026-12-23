@@ -216,6 +216,7 @@ PYTHONPATH=src python3 benchmarks/generate_m3_charts.py
 * [m5_distributed_latency.svg](benchmarks/results/charts/m5_distributed_latency.svg)
 * [m5_vector_latency.svg](benchmarks/results/charts/m5_vector_latency.svg)
 * [m5_distributed_vector.svg](benchmarks/results/charts/m5_distributed_vector.svg)
+* [m7_ann_recall_latency.svg](benchmarks/results/charts/m7_ann_recall_latency.svg)
 
 ---
 
